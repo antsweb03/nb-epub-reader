@@ -1,0 +1,42 @@
+{
+  "name": "nb-epub-reader",
+  "version": "1.0.0",
+  "description": "NB-EPUB-Reader — EPUB 3 reader plugin for netbook.lk",
+  "type": "module",
+  "main": "./dist/nb-epub-reader.iife.js",
+  "module": "./dist/nb-epub-reader.js",
+  "exports": {
+    ".": {
+      "import": "./dist/nb-epub-reader.js",
+      "default": "./dist/nb-epub-reader.iife.js"
+    }
+  },
+  "files": [
+    "dist",
+    "docs",
+    "tools/encrypt-book.mjs",
+    "demo/open-book.js"
+  ],
+  "scripts": {
+    "package:source": "node tools/package-from-original.mjs",
+    "dev": "vite",
+    "build": "npm run package:source && vite build",
+    "preview": "vite preview",
+    "encrypt-book": "node tools/encrypt-book.mjs",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "epub",
+    "reader",
+    "netbook",
+    "nb-epub-reader"
+  ],
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

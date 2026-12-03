@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+.vite/
+coverage/
+vendor/_css.txt
+vendor/_js.txt
+vendor/_main.txt
+*.nbe
+!tests/fixtures/.gitkeep

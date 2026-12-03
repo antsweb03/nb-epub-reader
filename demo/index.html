@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>NB-EPUB-Reader Demo</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #eef1f5; color: #1c2350; }
+    header { max-width: 1100px; margin: 24px auto 0; padding: 0 16px; }
+    header h1 { margin: 0 0 6px; font-size: 1.4rem; }
+    header p { margin: 0; color: #5b6393; }
+    nb-epub-reader { display: block; max-width: 1100px; margin: 16px auto 40px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>NB-EPUB-Reader</h1>
+    <p>Demo — open the sample EPUB or drop a file onto the reader.</p>
+  </header>
+  <nb-epub-reader allow-file-picker="true"></nb-epub-reader>
+  <script type="module">
+    import "/src/index.js";
+    const reader = document.querySelector("nb-epub-reader");
+    reader.configure({
+      bookPrefixes: ["/demo/books/", "/books/"],
+      allowFilePicker: true
+    });
+    // Auto-open sample when hosted under Vite
+    reader.addEventListener("reader:open", (e) => console.log("opened", e.detail));
+    reader.addEventListener("reader:error", (e) => console.warn("error", e.detail));
+    // Uncomment to auto-load sample:
+    // reader.loadFromUrl("/demo/books/sample.epub");
+  </script>
+</body>
+</html>
