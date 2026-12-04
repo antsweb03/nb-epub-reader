@@ -9,6 +9,8 @@
     header { max-width: 1100px; margin: 24px auto 0; padding: 0 16px; }
     header h1 { margin: 0 0 6px; font-size: 1.4rem; }
     header p { margin: 0; color: #5b6393; }
+    .hint { max-width: 1100px; margin: 10px auto 0; padding: 0 16px; color: #8a4b08; font-size: .9rem; }
+    .hint[hidden] { display: none; }
     nb-epub-reader { display: block; max-width: 1100px; margin: 16px auto 40px; }
   </style>
 </head>
@@ -17,19 +19,52 @@
     <h1>NB-EPUB-Reader</h1>
     <p>Demo — open the sample EPUB or drop a file onto the reader.</p>
   </header>
-  <nb-epub-reader allow-file-picker="true"></nb-epub-reader>
-  <script type="module">
-    import "/src/index.js";
-    const reader = document.querySelector("nb-epub-reader");
-    reader.configure({
-      bookPrefixes: ["/demo/books/", "/books/"],
-      allowFilePicker: true
-    });
-    // Auto-open sample when hosted under Vite
-    reader.addEventListener("reader:open", (e) => console.log("opened", e.detail));
-    reader.addEventListener("reader:error", (e) => console.warn("error", e.detail));
-    // Uncomment to auto-load sample:
-    // reader.loadFromUrl("/demo/books/sample.epub");
+  <p id="fileHint" class="hint" hidden>
+    Opened as a local file. Use <b>Choose EPUB file</b> below, or run <code>npm run dev</code> and open the localhost URL.
+  </p>
+  <nb-epub-reader id="reader" allow-file-picker="true"></nb-epub-reader>
+
+  <!-- Built plugin (works after npm run build). Prefer npm run dev for development. -->
+  <script>
+    // demo only: always load the newest build (no stale cache while developing)
+    document.write('<script src="../dist/nb-epub-reader.iife.js?nb=' + Date.now() + '"><\/script>');
+  </script>
+  <script>
+    (function () {
+      var isFile = location.protocol === "file:";
+      var hint = document.getElementById("fileHint");
+      if (isFile && hint) hint.hidden = false;
+
+      var reader = document.getElementById("reader");
+      if (!reader || !reader.configure) {
+        document.body.insertAdjacentHTML(
+          "beforeend",
+          '<p class="hint">Plugin script missing. Run <code>npm run build</code>, then refresh. Or use <code>npm run dev</code>.</p>'
+        );
+        return;
+      }
+
+      reader.configure({
+        bookPrefixes: ["/demo/books/", "/books/", "demo/books/", "books/"],
+        allowFilePicker: true
+      });
+
+      reader.addEventListener("reader:open", function (e) {
+        console.log("opened", e.detail);
+      });
+      reader.addEventListener("reader:error", function (e) {
+        console.warn("error", e.detail);
+      });
+
+      // Auto-load sample only on http(s) (Vite / static server)
+      if (!isFile) {
+        reader.loadFromUrl("/demo/books/sample.epub").catch(function () {
+          reader.loadFromUrl("books/sample.epub").catch(function (err) {
+            console.warn("Sample auto-open skipped", err);
+          });
+        });
+      }
+    })();
   </script>
 </body>
 </html>

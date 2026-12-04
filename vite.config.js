@@ -22,7 +22,13 @@ export default defineConfig({
     }
   },
   server: {
-    open: "/demo/index.html"
+    open: "/demo/index.html",
+    port: 5173,
+    strictPort: true
+  },
+  preview: {
+    open: "/demo/index.html",
+    port: 4173
   },
   test: {
     environment: "node",

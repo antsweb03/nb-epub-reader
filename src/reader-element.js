@@ -2,15 +2,20 @@ import { createConfig, mergeConfig } from "./config.js";
 import { checkBrowserSupport } from "./browser-support.js";
 import { ensureFonts } from "./fonts.js";
 import { readerTemplate } from "./ui/template.js";
-import styles from "./ui/styles.css?inline";
+import baseStyles from "./ui/styles.css?inline";
+import glassStyles from "./ui/glass.css?inline";
 import { createReader } from "./generated/create-reader.js";
 
-let sharedSheet = null;
-function getSheet() {
-  if (sharedSheet) return sharedSheet;
-  sharedSheet = new CSSStyleSheet();
-  sharedSheet.replaceSync(styles);
-  return sharedSheet;
+let sharedSheets = null;
+function getSheets() {
+  if (sharedSheets) return sharedSheets;
+  // base = generated from the original reader, glass = hand-written theme on top
+  sharedSheets = [baseStyles, glassStyles].map((css) => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    return sheet;
+  });
+  return sharedSheets;
 }
 
 export class NbEpubReader extends HTMLElement {
@@ -88,7 +93,7 @@ export class NbEpubReader extends HTMLElement {
   async _boot() {
     const support = checkBrowserSupport();
     ensureFonts();
-    this._shadow.adoptedStyleSheets = [getSheet()];
+    this._shadow.adoptedStyleSheets = getSheets();
     this._shadow.appendChild(readerTemplate());
 
     if (!support.ok) {
