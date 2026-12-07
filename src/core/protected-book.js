@@ -1,6 +1,12 @@
 /**
- * Decrypt NB-EPUB-Reader protected books (.nbe).
- * Format: MAGIC "NBE1" (4) | IV (12) | AES-256-GCM ciphertext+tag
+ * Encrypt/decrypt NB-EPUB-Reader `.nbe` containers (AES-256-GCM).
+ * Format: MAGIC "NBE1" (4) | unique random IV (12) | AES-256-GCM ciphertext+tag
+ *
+ * Security model:
+ * - Encrypts book bytes in transit/at rest; the decryption key is delivered to the authorized client.
+ * - Because decryption happens in the browser, this is casual-download deterrence / obfuscation, NOT DRM.
+ * - Real access control lives server-side (authenticated sessions, short-lived signed URLs,
+ *   Cache-Control: no-store, never embedding keys in cacheable HTML, optional per-user watermark).
  */
 const MAGIC = new TextEncoder().encode("NBE1");
 
@@ -14,11 +20,11 @@ export function isProtectedBook(bytes) {
 export async function decryptProtectedBook(bytes, keyInput) {
   const u8 = toU8(bytes);
   if (!isProtectedBook(u8)) {
-    throw new Error("This is not a protected NB-EPUB-Reader book.");
+    throw new Error("Could not open this encrypted book.");
   }
   const keyBytes = await keyToBytes(keyInput);
   if (keyBytes.length !== 32) {
-    throw new Error("The book key is invalid.");
+    throw new Error("Could not open this encrypted book.");
   }
   const iv = u8.subarray(4, 16);
   const data = u8.subarray(16);
@@ -33,7 +39,7 @@ export async function decryptProtectedBook(bytes, keyInput) {
   try {
     plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data);
   } catch {
-    throw new Error("Could not open this protected book. The key may be wrong.");
+    throw new Error("Could not open this encrypted book.");
   }
   return new Uint8Array(plain);
 }

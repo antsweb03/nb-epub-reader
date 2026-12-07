@@ -1,57 +1,57 @@
-/* NB-EPUB-Reader glass / water theme. Hand-written: loaded after the generated styles. */
+/* NB-EPUB-Reader glass theme — red & black. Hand-written: loaded after the generated styles. */
 
 :host {
-  --glass-bg: rgba(255, 255, 255, 0.42);
-  --glass-bg-strong: rgba(255, 255, 255, 0.62);
-  --glass-border: rgba(255, 255, 255, 0.65);
-  --glass-edge: rgba(255, 255, 255, 0.9);
-  --glass-shadow: 0 10px 34px rgba(31, 78, 121, 0.18), 0 2px 8px rgba(31, 78, 121, 0.08);
-  --glass-blur: blur(22px) saturate(1.6);
-  --glass-ink: #12304a;
-  --glass-ink-soft: rgba(18, 48, 74, 0.72);
-  --water-1: #d6f1ff;
-  --water-2: #eaf7ff;
-  --water-3: #c9e6ff;
-  --water-4: #e6f0ff;
-  --water-glow-1: rgba(255, 255, 255, 0.85);
-  --water-glow-2: rgba(120, 205, 255, 0.45);
-  --water-glow-3: rgba(80, 220, 225, 0.32);
-  --glass-accent: #1d8fe1;
-  --glass-accent-2: #3cc8d8;
-  --glass-press: rgba(29, 143, 225, 0.2);
+  --glass-bg: rgba(255, 255, 255, 0.48);
+  --glass-bg-strong: rgba(255, 255, 255, 0.68);
+  --glass-border: rgba(255, 255, 255, 0.62);
+  --glass-edge: rgba(255, 255, 255, 0.92);
+  --glass-shadow: 0 10px 34px rgba(0, 0, 0, 0.22), 0 2px 8px rgba(180, 20, 40, 0.12);
+  --glass-blur: none; /* blur off by default — use solid glass fill instead */
+  --glass-ink: #141414;
+  --glass-ink-soft: rgba(20, 20, 20, 0.72);
+  --water-1: #1a1a1a;
+  --water-2: #2a1216;
+  --water-3: #3a0f14;
+  --water-4: #0d0d0d;
+  --water-glow-1: rgba(255, 70, 90, 0.28);
+  --water-glow-2: rgba(220, 30, 50, 0.35);
+  --water-glow-3: rgba(255, 255, 255, 0.08);
+  --glass-accent: #e11d48;
+  --glass-accent-2: #ff4d6a;
+  --glass-press: rgba(225, 29, 72, 0.22);
   --pill-radius: 14px;
-  --reader-accent: #1d8fe1;
-  --accent: #1d8fe1;
-  --accent-hover: #1678bf;
-  --ink: #12304a;
-  --muted: #4f7391;
-  --line: rgba(255, 255, 255, 0.55);
+  --reader-accent: #e11d48;
+  --accent: #e11d48;
+  --accent-hover: #be123c;
+  --ink: #141414;
+  --muted: #5a5a5a;
+  --line: rgba(255, 255, 255, 0.5);
 }
 
 :host([data-theme="dark"]) {
-  --glass-bg: rgba(18, 34, 56, 0.46);
-  --glass-bg-strong: rgba(20, 38, 62, 0.66);
-  --glass-border: rgba(150, 205, 255, 0.22);
-  --glass-edge: rgba(190, 225, 255, 0.4);
-  --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
-  --glass-ink: #e6f3ff;
-  --glass-ink-soft: rgba(220, 238, 255, 0.72);
-  --water-1: #06203a;
-  --water-2: #0a2e4d;
-  --water-3: #0b3a5e;
-  --water-4: #0a2342;
-  --water-glow-1: rgba(70, 150, 220, 0.28);
-  --water-glow-2: rgba(60, 190, 230, 0.22);
-  --water-glow-3: rgba(40, 200, 210, 0.16);
-  --glass-accent: #54b6ff;
-  --glass-accent-2: #46e0e8;
-  --glass-press: rgba(84, 182, 255, 0.28);
-  --reader-accent: #54b6ff;
-  --accent: #3aa5f5;
-  --accent-hover: #54b6ff;
-  --ink: #e6f3ff;
-  --muted: #9cc3e3;
-  --line: rgba(150, 205, 255, 0.2);
+  --glass-bg: rgba(18, 10, 12, 0.52);
+  --glass-bg-strong: rgba(28, 12, 16, 0.7);
+  --glass-border: rgba(255, 90, 110, 0.28);
+  --glass-edge: rgba(255, 160, 170, 0.35);
+  --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(180, 20, 40, 0.25);
+  --glass-ink: #f5f5f5;
+  --glass-ink-soft: rgba(245, 245, 245, 0.72);
+  --water-1: #050505;
+  --water-2: #14080a;
+  --water-3: #1c0a0e;
+  --water-4: #000000;
+  --water-glow-1: rgba(225, 29, 72, 0.32);
+  --water-glow-2: rgba(255, 60, 90, 0.22);
+  --water-glow-3: rgba(255, 255, 255, 0.05);
+  --glass-accent: #ff4d6a;
+  --glass-accent-2: #e11d48;
+  --glass-press: rgba(255, 77, 106, 0.28);
+  --reader-accent: #ff4d6a;
+  --accent: #e11d48;
+  --accent-hover: #ff4d6a;
+  --ink: #f5f5f5;
+  --muted: #b8a0a4;
+  --line: rgba(255, 90, 110, 0.22);
 }
 
 :host {
@@ -59,15 +59,91 @@
   color: var(--glass-ink);
 }
 
-/* ---------- Water backdrop (open panel and reader) ---------- */
+/* ---------- Full-page reading view (desktop + mobile) ---------- */
+:host(.reading) {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482000;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  display: block;
+  overflow: hidden;
+  /* reading: no backdrop-filter at all — solid frosted fills only */
+  --glass-blur: none;
+  --glass-bg: rgba(14, 8, 10, 0.94);
+  --glass-bg-strong: rgba(20, 10, 12, 0.97);
+}
+
+:host(.reading:not([data-theme="dark"])) {
+  --glass-bg: rgba(255, 255, 255, 0.94);
+  --glass-bg-strong: rgba(255, 255, 255, 0.98);
+  --glass-border: rgba(20, 20, 20, 0.16);
+  --glass-edge: rgba(255, 255, 255, 0.95);
+  --glass-ink: #141414;
+  --glass-ink-soft: rgba(20, 20, 20, 0.72);
+  --line: rgba(20, 20, 20, 0.12);
+}
+
+/* stop continuous animations while reading (big GPU cost) */
+:host(.reading) .page-wrapper,
+:host(.reading) #reader-container,
+:host(.reading) .book::after {
+  animation: none !important;
+}
+
+:host(.reading) .page-wrapper {
+  max-width: none;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:host(.reading) #reader-container {
+  display: flex !important;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  border-radius: 0;
+  position: relative;
+  inset: auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+:host(.reading) #stage {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+:host(.reading) .page-wrapper::before,
+:host(.reading) .page-wrapper::after {
+  display: none;
+}
+
+/* ---------- Red & black backdrop ---------- */
 .page-wrapper,
 #reader-container {
   background:
     radial-gradient(900px 520px at 12% 8%, var(--water-glow-1), transparent 60%),
     radial-gradient(700px 480px at 92% 18%, var(--water-glow-2), transparent 62%),
-    radial-gradient(800px 560px at 70% 100%, var(--water-glow-3), transparent 60%),
     linear-gradient(135deg, var(--water-1), var(--water-2) 45%, var(--water-3) 75%, var(--water-4));
-  background-size: 140% 140%, 140% 140%, 140% 140%, 100% 100%;
+  background-size: 100% 100%;
+}
+
+/* open panel only: soft drift (reading mode turns this off) */
+:host(:not(.reading)) .page-wrapper {
+  background-size: 140% 140%, 140% 140%, 100% 100%;
   animation: nb-drift 22s ease-in-out infinite alternate;
 }
 
@@ -84,16 +160,16 @@
   overflow: hidden;
 }
 
-/* soft floating water bubbles */
+/* soft floating highlights */
 .page-wrapper::before,
 .page-wrapper::after {
   content: "";
   position: absolute;
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(circle at 30% 28%, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.12) 55%, transparent 70%);
+  background: radial-gradient(circle at 30% 28%, rgba(255, 255, 255, 0.55), rgba(225, 29, 72, 0.18) 55%, transparent 70%);
   filter: blur(1px);
-  opacity: 0.55;
+  opacity: 0.45;
 }
 .page-wrapper::before { width: 220px; height: 220px; top: -60px; right: 8%; animation: nb-float 11s ease-in-out infinite alternate; }
 .page-wrapper::after { width: 140px; height: 140px; bottom: -30px; left: 6%; animation: nb-float 14s ease-in-out infinite alternate-reverse; }
@@ -107,9 +183,7 @@
 #showcase-section { position: relative; z-index: 1; }
 
 .open-card {
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: var(--glass-bg-strong);
   border: 1px solid var(--glass-border);
   border-radius: 22px;
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge);
@@ -130,30 +204,28 @@
 
 .btn-read {
   background: linear-gradient(135deg, var(--glass-accent), var(--glass-accent-2));
-  border: 1px solid rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.45);
   border-radius: var(--pill-radius);
-  box-shadow: 0 8px 22px rgba(29, 143, 225, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  box-shadow: 0 8px 22px rgba(225, 29, 72, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
 }
 .btn-read:hover {
   background: linear-gradient(135deg, var(--glass-accent), var(--glass-accent-2));
-  filter: brightness(1.06);
+  filter: brightness(1.08);
   transform: translateY(-2px);
-  box-shadow: 0 12px 28px rgba(29, 143, 225, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  box-shadow: 0 12px 28px rgba(225, 29, 72, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 .btn-read:active { transform: translateY(0); }
 
 .btn-drop-alt {
-  background: var(--glass-bg-strong);
-  color: var(--glass-ink);
-  border: 1px solid var(--glass-border);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: var(--pill-radius);
-  box-shadow: inset 0 1px 0 var(--glass-edge);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
   transition: transform 0.2s ease, background 0.2s ease;
 }
-.btn-drop-alt:hover { transform: translateY(-2px); background: var(--glass-bg); }
+.btn-drop-alt:hover { transform: translateY(-2px); background: rgba(0, 0, 0, 0.72); }
 
 /* ---------- Reader frame ---------- */
 #reader-container {
@@ -161,23 +233,34 @@
   color: var(--glass-ink);
 }
 
-.reader-header,
-.reader-nav {
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+.reader-header {
+  background: var(--glass-bg-strong);
   color: var(--glass-ink);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge);
-}
-
-.reader-header {
   margin: 10px 12px 0;
   border-radius: 18px;
 }
+
+/* Bottom bar floats as three pieces: outline back, tool pill, round next. */
 .reader-nav {
-  margin: 0 12px 10px;
-  border-radius: 20px;
+  margin: 0 14px 14px;
+  padding: 0;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  color: var(--glass-ink);
+}
+#reader-container .reader-nav .eb-hwrap {
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.38), inset 0 1px 0 var(--glass-edge);
+  padding: 6px 10px;
+  min-height: 52px;
+  align-items: center;
 }
 
 .reader-header h2 { color: var(--glass-ink); }
@@ -191,21 +274,33 @@
   background: var(--glass-bg-strong);
   border: 1px solid var(--glass-border);
   border-radius: 12px;
-  box-shadow: inset 0 1px 0 var(--glass-edge);
-  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  box-shadow: none;
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease;
 }
 .reader-header button:hover:not(:disabled),
 .reader-nav button:hover:not(:disabled),
 .custom-toolbar button:hover {
-  background: rgba(255, 255, 255, 0.85);
+  background: rgba(225, 29, 72, 0.08);
   border-color: var(--glass-accent);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(29, 143, 225, 0.22), inset 0 1px 0 var(--glass-edge);
+  box-shadow: none;
+}
+:host(.reading:not([data-theme="dark"])) .reader-nav .eb-hs > button:not([aria-pressed="true"]),
+:host(.reading:not([data-theme="dark"])) .reader-nav .eb-langbtn,
+:host(.reading:not([data-theme="dark"])) .custom-toolbar button:not([aria-pressed="true"]) {
+  background: rgba(20, 20, 20, 0.04);
+  border-color: rgba(20, 20, 20, 0.14);
+  color: #141414;
+}
+:host(.reading:not([data-theme="dark"])) .reader-nav .eb-hs > button:not([aria-pressed="true"]):hover,
+:host(.reading:not([data-theme="dark"])) .reader-nav .eb-langbtn:hover,
+:host(.reading:not([data-theme="dark"])) .custom-toolbar button:not([aria-pressed="true"]):hover {
+  background: rgba(225, 29, 72, 0.08);
+  border-color: var(--glass-accent);
 }
 :host([data-theme="dark"]) .reader-header button:hover:not(:disabled),
 :host([data-theme="dark"]) .reader-nav button:hover:not(:disabled),
 :host([data-theme="dark"]) .custom-toolbar button:hover {
-  background: rgba(70, 130, 190, 0.38);
+  background: rgba(80, 20, 30, 0.55);
 }
 
 .reader-header button[aria-pressed="true"],
@@ -213,25 +308,48 @@
 .custom-toolbar button[aria-pressed="true"] {
   background: linear-gradient(135deg, var(--glass-accent), var(--glass-accent-2));
   color: #fff;
-  border-color: rgba(255, 255, 255, 0.6);
-  box-shadow: 0 6px 16px rgba(29, 143, 225, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  border-color: rgba(255, 255, 255, 0.45);
+  box-shadow: none;
 }
 
 #reader-container .reader-nav > #prev,
 #reader-container .reader-nav > #next {
-  background: linear-gradient(135deg, var(--glass-accent), var(--glass-accent-2));
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  color: #fff;
-  box-shadow: 0 8px 20px rgba(29, 143, 225, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  flex: none;
+  width: 52px;
+  height: 52px;
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
+#reader-container .reader-nav > #prev,
+#reader-container .reader-nav > #next {
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--glass-accent), var(--glass-accent-2));
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  color: #fff;
+  box-shadow: none;
+}
+
+#stage, .book, .art, .txt {
+  touch-action: pan-y;
+  overscroll-behavior-x: contain;
+}
+#stage, .book, .art {
+  -webkit-user-select: none;
+  user-select: none;
+}
+#stage { cursor: grab; }
+#stage:active { cursor: grabbing; }
 #reader-container .reader-nav > #prev:hover:not(:disabled),
 #reader-container .reader-nav > #next:hover:not(:disabled) {
   background: linear-gradient(135deg, var(--glass-accent), var(--glass-accent-2));
-  filter: brightness(1.08);
+  filter: brightness(1.1);
   border-color: #fff;
 }
 
-.btn-close { background: rgba(255, 90, 100, 0.85) !important; color: #fff !important; }
+.btn-close { background: rgba(225, 29, 72, 0.9) !important; color: #fff !important; }
 
 .reader-header #fsBtn {
   border: 1px solid var(--glass-border);
@@ -263,14 +381,14 @@
   overflow: hidden;
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge);
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  backdrop-filter: blur(14px) saturate(1.4);
+  background: var(--glass-bg-strong);
+  /* no backdrop-filter on the page sheet — that was a major lag source during flips */
 }
 
-.art { background: rgba(255, 255, 255, 0.28); }
-:host([data-theme="dark"]) .art { background: rgba(10, 24, 44, 0.4); }
-.art img { border-radius: 16px; box-shadow: 0 10px 28px rgba(18, 48, 74, 0.25); }
+
+.art { background: rgba(0, 0, 0, 0.18); }
+:host([data-theme="dark"]) .art { background: rgba(0, 0, 0, 0.45); }
+.art img { border-radius: 16px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35); }
 
 .txt {
   background: var(--glass-bg-strong);
@@ -280,23 +398,17 @@
 #reader-container.wide .txt { border-left: 1px solid var(--glass-border); }
 
 #reader-container.wide #stage::after {
-  background: linear-gradient(to right, transparent, rgba(18, 48, 74, 0.16) 50%, transparent);
+  background: linear-gradient(to right, transparent, rgba(0, 0, 0, 0.22) 50%, transparent);
 }
 
-/* water sheen sweeping over the book */
+/* static light edge only (animated sheen removed — caused continuous GPU work) */
 .book::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, 0.22) 50%, transparent 62%);
-  background-size: 250% 100%;
-  animation: nb-sheen 9s ease-in-out infinite;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.08), transparent 42%);
   z-index: 3;
-}
-@keyframes nb-sheen {
-  0% { background-position: 150% 0; }
-  60%, 100% { background-position: -50% 0; }
 }
 
 .leaf, .face { background: var(--glass-bg-strong); }
@@ -308,8 +420,6 @@
 .eb-langpop,
 #reader-container .eb-wmbar {
   background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
   color: var(--glass-ink);
   border: 1px solid var(--glass-border);
   border-radius: 18px;
@@ -334,6 +444,7 @@
   color: var(--glass-ink);
   border: 1px solid var(--glass-border);
 }
+:host([data-theme="dark"]) .eb-langq { background: rgba(0, 0, 0, 0.4); }
 .eb-langq::placeholder { color: var(--glass-ink-soft); }
 .eb-langlist li:hover, .eb-langlist li.hi { background: var(--glass-press); }
 .eb-langlist li[aria-selected="true"] {
@@ -346,16 +457,12 @@
 /* ---------- Hint + tab ---------- */
 #reader-container #eb-hint {
   background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
   color: var(--glass-ink);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
 }
 #reader-container #eb-chrome-tab {
   background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
   color: var(--glass-ink);
   border: 1px solid var(--glass-border);
 }
@@ -366,24 +473,24 @@
   color: var(--glass-ink);
 }
 .eb-info .ni-name { color: var(--glass-accent); }
-.eb-info .ni-photo { border-radius: 18px; box-shadow: 0 10px 26px rgba(18, 48, 74, 0.25); }
+.eb-info .ni-photo { border-radius: 18px; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3); }
 :host([data-theme="dark"]) .eb-info { background: transparent; color: var(--glass-ink); }
 :host([data-theme="dark"]) .eb-info .ni-name { color: var(--glass-accent); }
 
-.txt .ni-cover { border-radius: 16px; box-shadow: 0 14px 34px rgba(18, 48, 74, 0.3); }
+.txt .ni-cover { border-radius: 16px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35); }
 #reader-container .txt .in a { color: var(--glass-accent); }
 
 /* ---------- Scrollbars ---------- */
 .txt, .custom-toolbar, .eb-langlist {
   scrollbar-width: thin;
-  scrollbar-color: rgba(29, 143, 225, 0.45) transparent;
+  scrollbar-color: rgba(225, 29, 72, 0.5) transparent;
 }
 
 /* ---------- Phones: use the whole screen ---------- */
 @media (max-width: 1100px), (pointer: coarse) {
   #reader-container { border-radius: 0; background-attachment: fixed; }
   .reader-header { margin: calc(8px + env(safe-area-inset-top, 0px)) 8px 0; }
-  .reader-nav { margin: 0 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .reader-nav { margin: 0 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
   #stage { padding: 8px; }
   .book { border-radius: 16px; }
 }
@@ -399,11 +506,11 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  :host { --glass-bg: rgba(255, 255, 255, 0.9); --glass-bg-strong: rgba(255, 255, 255, 0.96); }
-  :host([data-theme="dark"]) { --glass-bg: rgba(14, 28, 46, 0.94); --glass-bg-strong: rgba(14, 28, 46, 0.98); }
+  :host { --glass-bg: rgba(255, 255, 255, 0.92); --glass-bg-strong: rgba(255, 255, 255, 0.97); }
+  :host([data-theme="dark"]) { --glass-bg: rgba(12, 8, 10, 0.96); --glass-bg-strong: rgba(12, 8, 10, 0.98); }
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :host { --glass-bg: rgba(255, 255, 255, 0.82); --glass-bg-strong: rgba(255, 255, 255, 0.92); }
-  :host([data-theme="dark"]) { --glass-bg: rgba(14, 28, 46, 0.9); --glass-bg-strong: rgba(14, 28, 46, 0.96); }
+  :host { --glass-bg: rgba(255, 255, 255, 0.88); --glass-bg-strong: rgba(255, 255, 255, 0.95); }
+  :host([data-theme="dark"]) { --glass-bg: rgba(12, 8, 10, 0.92); --glass-bg-strong: rgba(12, 8, 10, 0.96); }
 }

@@ -13,28 +13,32 @@
   },
   "files": [
     "dist",
-    "docs",
-    "tools/encrypt-book.mjs",
-    "demo/open-book.js"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
-    "package:source": "node tools/package-from-original.mjs",
     "dev": "vite",
-    "build": "npm run package:source && vite build",
+    "build": "vite build && node tools/generate-sri.mjs",
     "preview": "vite preview",
     "encrypt-book": "node tools/encrypt-book.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:unit": "vitest run",
+    "test:e2e": "node security-tests/generate-malicious-epubs.mjs && playwright test"
   },
+  "author": "netbook",
   "keywords": [
     "epub",
     "reader",
     "netbook",
     "nb-epub-reader"
   ],
-  "license": "UNLICENSED",
+  "license": "MIT",
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "happy-dom": "^21.0.4",
+    "msedge-tts": "^2.1.1",
     "vite": "^6.3.5",
-    "vitest": "^3.1.4"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=18"

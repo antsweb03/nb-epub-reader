@@ -128,8 +128,8 @@ button{font:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipul
 .dleaf{position:absolute;top:0;bottom:0;width:50%;z-index:5;pointer-events:none;transform-style:preserve-3d;will-change:transform}
 .dleaf.fwd{left:50%;transform-origin:left center}
 .dleaf.bwd{left:0;transform-origin:right center}
-.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden}
-.face.back{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;overflow:hidden;transform:rotateY(0deg) translateZ(1px);backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.face.back{transform:rotateY(180deg) translateZ(1px);backface-visibility:hidden;-webkit-backface-visibility:hidden}
 .hs{position:absolute;top:0;width:200%;height:100%}
 .hs.L{left:0}.hs.R{left:-100%}
 .hs>.book{position:absolute;inset:0;flex:none}

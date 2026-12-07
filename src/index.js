@@ -51,13 +51,12 @@ if (typeof window !== "undefined") {
     loadBookFromFile: api.loadBookFromFile,
     close: api.close
   });
-  // Back-compat with FINETBOOK_READER_FINAL.html
+  // Back-compat with FINETBOOK_READER_FINAL.html (documented legacy namespace only)
   window.EPUBReader = Object.freeze({
     loadBookFromUrl: api.loadBookFromUrl,
     loadBookFromFile: api.loadBookFromFile,
     close: api.close
   });
-  window.loadBookFromUrl = api.loadBookFromUrl;
 }
 
 export {

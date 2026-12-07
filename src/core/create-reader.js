@@ -1,37 +1,65 @@
-/* Generated from FINETBOOK_READER_FINAL.html — do not edit by hand */
-import { decryptProtectedBook } from "../core/protected-book.js";
-/* ---------- adapted factory (generated) ---------- */
+/* Hardened NB-EPUB-Reader core engine */
+import { decryptProtectedBook } from "./protected-book.js";
+import { playPageTurnSound } from "./page-sound.js";
+import {
+  UErr,
+  resolveLimits,
+  unzip,
+  validateEpubStructure,
+  resolveArchivePath,
+  parseSafeXml,
+  assertSafeXml
+} from "./zip.js";
+import {
+  SKIP_TAGS,
+  safeHref,
+  safeCss,
+  httpsUrl,
+  sanitizeSvgBytes,
+  createSvgIcon
+} from "./sanitize.js";
+import {
+  storageGet,
+  storageSet,
+  storageGetJson,
+  isForbiddenKey,
+  sanitizeStorageKeyPart,
+  readValidatedTheme,
+  readValidatedFontSize,
+  readValidatedBool,
+  readValidatedOverrides,
+  readValidatedPosition,
+  saveValidatedPosition
+} from "./storage.js";
+import { createMessageBridge } from "./messaging.js";
+
 export function createReader(ctx) {
   const root = ctx.root;
   const host = ctx.host;
   const cfg = ctx.config;
   const emit = (name, detail) => host.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
   const BASE_TITLE = document.title;
-  /* ===== CONFIG (edit for netbook.lk) ===== */
-  /* ================= SITE CONFIG: set your production values here =================
-     BOOK_PREFIXES      same-origin paths an .epub may be loaded from (?src=, data-src, loadBookFromUrl).
-     REMOTE_IMG_HOSTS   https hosts allowed for page.imageUrl / data-eb-img-src ([] = any https host; e.g. ["cdn.example.com"] to restrict).
-     REMOTE_AUDIO_HOSTS https hosts allowed for audio URLs ([] = any https host). Not used by EPUB files themselves.
-     ALLOW_YOUTUBE      true = may create a YouTube iframe (always the privacy-enhanced youtube-nocookie.com embed).
-     The CSP <meta> in <head> already allows https: images/audio and the YouTube frames; these constants then narrow
-     what the script will actually use. To lock the CSP itself to your hosts, replace https: in img-src / media-src with
-     https://cdn.example.com. Editing this script by hand changes its SHA-256: update script-src in the CSP (see DevTools). */
-  const BOOK_PREFIXES = cfg.bookPrefixes;
-  const REMOTE_IMG_HOSTS = cfg.remoteImageHosts;
-  const REMOTE_AUDIO_HOSTS = cfg.remoteAudioHosts;
-  const ALLOW_YOUTUBE = cfg.allowYoutube;
-  class UErr extends Error {}          // errors that are safe to show to the reader as-is
-  const enc = new TextEncoder(), dec = new TextDecoder("utf-8");
-  const LIM = { file: 100 << 20, plain: 200 << 20, pages: 20000, media: 30 << 20, mediaTotal: 120 << 20,
-    text: 100000, html: 300000, spans: 2000, nodes: 20000, langs: 40 };   // hardening limits: tune upward only after testing your biggest real book
+  const ac = new AbortController();
+  const sig = ac.signal;
+  const observers = [];
+  const onDoc = (type, fn, opts) => document.addEventListener(type, fn, typeof opts === "boolean" ? { capture: opts, signal: sig } : { ...(opts || {}), signal: sig });
+  const onWin = (type, fn, opts) => window.addEventListener(type, fn, typeof opts === "boolean" ? { capture: opts, signal: sig } : { ...(opts || {}), signal: sig });
+
+  const getBookPrefixes = () => cfg.bookPrefixes;
+  const getRemoteImgHosts = () => cfg.remoteImageHosts;
+  const getRemoteAudioHosts = () => cfg.remoteAudioHosts;
+  const isYoutubeAllowed = () => cfg.allowYoutube === true;
+  const dec = new TextDecoder("utf-8");
+  const LIM = resolveLimits(cfg.limits);
   let book = null, urls = [], idx = 0, rendered = false, pending = null, queued = null, opening = false, mediaBytes = 0;
-  // page-flip animation: always on unless the reader switches it off (the phone's "reduce motion" setting no longer disables it)
-  let flipPref = true; try { flipPref = localStorage.getItem("eb-flip") !== "0"; } catch {}
+  let flipPref = readValidatedBool("flip", "eb-flip", true);
   const reduceMotion = { get matches() { return !flipPref; } };
   const noFrames = n => { n.querySelectorAll("iframe,video").forEach(x => x.remove()); n.querySelectorAll(".eb-vid").forEach(x => { x.style.pointerEvents = "none"; }); return n; };   // frozen copies never reload videos
   const $ = id => root.getElementById(id);
   const R = $("reader-container");
   const themeRoot = host;
+  const tgt = ev => (ev.composedPath && ev.composedPath()[0]) || ev.target;
+  const getSel = () => (root.getSelection ? root.getSelection() : window.getSelection());
 
   async function dataUrlToObjectUrl(d, mime) {   // decodes base64 locally: book data can never trigger a network request
     const m = /^data:([\w.+\/-]+)(?:;[^,;]*)*;base64,([A-Za-z0-9+\/]+={0,2})$/i.exec(String(d));
@@ -47,48 +75,11 @@ export function createReader(ctx) {
     book = null; idx = 0; rendered = false; mediaBytes = 0; clearVid();
   }
 
-  /* ---------- open / show / close ---------- */
-  /* ---------- EPUB 3 reader: zip -> container.xml -> OPF -> nav/ncx -> spine -> pages ---------- */
-  const u16 = (d, o) => d.getUint16(o, true), u32 = (d, o) => d.getUint32(o, true);
-  async function inflateRaw(bytes, cap) {
-    cap = cap == null ? LIM.plain : cap;
-    const rd = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
-    const parts = []; let n = 0;
-    for (;;) {
-      const { done, value } = await rd.read(); if (done) break;
-      n += value.length; if (n > cap) { try { await rd.cancel(); } catch {} throw new UErr("This book is too large to open."); }
-      parts.push(value);
-    }
-    const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
-  }
-  function unzip(buf) {
-    const b = new Uint8Array(buf), d = new DataView(buf); let e = -1;
-    for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (u32(d, i) === 0x06054b50) { e = i; break; }
-    if (e < 0) throw new UErr("This is not a valid EPUB file.");
-    const n = u16(d, e + 10); let p = u32(d, e + 16); const map = new Map();
-    if (n === 0xffff || p === 0xffffffff) throw new UErr("ZIP64 EPUB files are not supported.");
-    for (let i = 0; i < n; i++) {
-      if (u32(d, p) !== 0x02014b50) throw new UErr("The EPUB file is damaged.");
-      const m = u16(d, p + 10), cs = u32(d, p + 20), us = u32(d, p + 24), nl = u16(d, p + 28), xl = u16(d, p + 30), cl = u16(d, p + 32), lo = u32(d, p + 42);
-      const name = dec.decode(b.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
-      if (!name.endsWith("/")) map.set(name, { m, cs, us, lo });
-    }
-    let total = 0;
-    return { has: k => map.has(k), async read(k) {
-      const f = map.get(k); if (!f) return null;
-      if (f.us > LIM.plain || total + f.us > LIM.plain) throw new UErr("This book is too large to open.");
-      const s = f.lo + 30 + u16(d, f.lo + 26) + u16(d, f.lo + 28), raw = b.subarray(s, s + f.cs);
-      let out;   // the REAL decompressed size is what counts (a lying central directory cannot sneak a zip bomb past the cap)
-      if (f.m === 0) out = raw; else if (f.m === 8) out = await inflateRaw(raw, LIM.plain - total);
-      else throw new UErr("This EPUB uses an unsupported compression method.");
-      if ((total += out.length) > LIM.plain) throw new UErr("This book is too large to open.");
-      return out;
-    } };
-  }
-  const rp = (base, h) => { try { return decodeURIComponent(new URL(h, "http://z/" + base).pathname.slice(1)); } catch { return ""; } };
+  /* ---------- EPUB 3 reader: zip -> mimetype -> container.xml -> OPF -> nav/ncx -> spine -> pages ---------- */
+  const rp = resolveArchivePath;
   const hrefKey = (base, href) => { const [h, f] = String(href || "").split("#"); let fr = f || ""; try { fr = decodeURIComponent(fr); } catch {} return (h ? rp(base, h) : base) + (fr ? "#" + fr : ""); };
-  const xmlDoc = s => new DOMParser().parseFromString(s.replace(/^\uFEFF/, ""), "application/xml");
-  const htmlDoc = s => { s = s.replace(/^\uFEFF/, ""); const d = new DOMParser().parseFromString(s, "application/xhtml+xml"); return d.getElementsByTagName("parsererror").length ? new DOMParser().parseFromString(s, "text/html") : d; };
+  const xmlDoc = parseSafeXml;
+  const htmlDoc = s => { s = assertSafeXml(s); const d = new DOMParser().parseFromString(s, "application/xhtml+xml"); return d.getElementsByTagName("parsererror").length ? new DOMParser().parseFromString(s, "text/html") : d; };
   const EXT = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml" };
   const IMG_T = /^image\/(png|jpe?g|gif|webp|avif|svg\+xml)$/i;
   const BLK = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "tr", "pre", "figcaption", "caption", "summary"]);
@@ -109,44 +100,66 @@ export function createReader(ctx) {
     const t = el.localName; return t === "iframe" ? ytOf(el.getAttribute("src")) : t === "a" ? ytOf(el.getAttribute("href")) : "";
   };
   const audOwn = new Set();   // blob: URLs this reader created from audio files packed inside the book
-  const SKIP = new Set(["script", "style", "head", "nav", "title", "audio", "video", "object", "iframe", "canvas"]);
+  const SKIP = SKIP_TAGS;
   const SPN = { b: "font-weight:700", strong: "font-weight:700", i: "font-style:italic", em: "font-style:italic", cite: "font-style:italic", u: "text-decoration:underline", ins: "text-decoration:underline",
     s: "text-decoration:line-through", del: "text-decoration:line-through", strike: "text-decoration:line-through", sup: "vertical-align:super;font-size:smaller", sub: "vertical-align:sub;font-size:smaller" };
   const HEAD = { h1: "font-weight:700;font-size:1.6em;text-align:center", h2: "font-weight:700;font-size:1.4em;text-align:center", h3: "font-weight:700;font-size:1.2em", h4: "font-weight:700;font-size:1.1em", h5: "font-weight:700", h6: "font-weight:700" };
   const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  function inl(n, pre) {   // inline content -> the small HTML subset richInto() accepts (p / span style / br / a)
+  function inl(n, pre, depth = 0) {   // inline content -> the small HTML subset richInto() accepts (p / span style / br / a)
+    if (depth > LIM.maxDepth) return "";
     let o = "";
     for (const c of n.childNodes) {
       if (c.nodeType === 3) o += esc(pre ? c.nodeValue : c.nodeValue.replace(/\s+/g, " ")).replace(/\n/g, "<br>");
       else if (c.nodeType === 1) {
         const t = c.localName; if (SKIP.has(t) || t === "img" || t === "image") continue;
         if (t === "br") { o += "<br>"; continue; }
-        const s = inl(c, pre);
-        if (t === "a") { const h = c.getAttribute("href") || ""; o += /^(https?:|mailto:|tel:)/i.test(h) ? '<a href="' + esc(h).replace(/"/g, "&quot;") + '">' + s + "</a>" : s; }
+        const s = inl(c, pre, depth + 1);
+        if (t === "a") { const h = safeHref(c.getAttribute("href") || ""); o += h ? '<a href="' + esc(h).replace(/"/g, "&quot;") + '">' + s + "</a>" : s; }
         else o += SPN[t] ? '<span data-s="' + SPN[t] + '">' + s + "</span>" : s;
       }
     }
     return o;
   }
-  const first = (opf, t) => { const x = opf.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/", t); return [...x].map(e => e.textContent.replace(/\s+/g, " ").trim()).filter(Boolean); };
+  const byTag = (el, name) => { const ns = el.getElementsByTagNameNS("*", name); return ns && ns.length ? ns : el.getElementsByTagName(name); };
+  const first = (opf, t) => { const ns = opf.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/", t); const x = ns && ns.length ? ns : opf.getElementsByTagName("dc:" + t); return [...x].map(e => e.textContent.replace(/\s+/g, " ").trim()).filter(Boolean); };
   async function parseEpub(buf) {
-    const zip = unzip(buf), txt = async p => { const b = await zip.read(p); return b ? dec.decode(b) : null; };
-    const cont = await txt("META-INF/container.xml"); if (!cont) throw new UErr("This is not a valid EPUB file.");
-    const rf = xmlDoc(cont).getElementsByTagNameNS("*", "rootfile")[0], opfPath = rf && rf.getAttribute("full-path"), opfSrc = opfPath && await txt(opfPath);
-    if (!opfSrc) throw new UErr("This is not a valid EPUB file.");
-    const opf = xmlDoc(opfSrc), items = {}, byPath = {};
-    for (const it of opf.getElementsByTagNameNS("*", "item")) { const o = { path: rp(opfPath, it.getAttribute("href") || ""), type: it.getAttribute("media-type") || "", props: it.getAttribute("properties") || "" }; items[it.getAttribute("id")] = byPath[o.path] = o; }
-    const spineEl = opf.getElementsByTagNameNS("*", "spine")[0];
-    const spine = [...opf.getElementsByTagNameNS("*", "itemref")].map(r => items[r.getAttribute("idref")]).filter(i => i && /html|xml/.test(i.type) && zip.has(i.path));
+    let totalChapterBytes = 0;
+    const zip = unzip(buf, LIM), txt = async (p, cap = LIM.chapterBytes) => {
+      const b = await zip.read(p, cap);
+      if (!b) return null;
+      if ((totalChapterBytes += b.byteLength) > LIM.totalChapterBytes) {
+        throw new UErr("This book is too large to open.");
+      }
+      return dec.decode(b);
+    };
+    const { opfPath, opfDoc: opf, spineEl } = await validateEpubStructure(zip);
+    const items = {}, byPath = {};
+    for (const it of byTag(opf, "item")) {
+      const resolved = rp(opfPath, it.getAttribute("href") || "");
+      if (!resolved) continue;
+      const o = { path: resolved, type: it.getAttribute("media-type") || "", props: it.getAttribute("properties") || "" };
+      items[it.getAttribute("id")] = byPath[o.path] = o;
+    }
+    const spine = [...byTag(opf, "itemref")]
+      .slice(0, LIM.spine)
+      .map(r => items[r.getAttribute("idref")])
+      .filter(i => i && /html|xml/.test(i.type) && zip.has(i.path));
     if (!spine.length) throw new UErr("This EPUB has no readable chapters.");
     const blobs = new Map();
     async function blobOf(path, type) {
+      if (!path) return "";
       if (blobs.has(path)) return blobs.get(path);
       let u = "";
       try {
         const t = (type || EXT[(path.split(".").pop() || "").toLowerCase()] || "").toLowerCase();
-        const bytes = IMG_T.test(t) ? await zip.read(path) : null;
-        if (bytes && (mediaBytes += bytes.length) <= LIM.mediaTotal) { u = URL.createObjectURL(new Blob([bytes], { type: t })); urls.push(u); }
+        let bytes = IMG_T.test(t) ? await zip.read(path, LIM.media) : null;
+        if (bytes && t === "image/svg+xml") {
+          bytes = sanitizeSvgBytes(bytes, LIM.maxDepth);
+        }
+        if (bytes && bytes.length <= LIM.media && (mediaBytes += bytes.length) <= LIM.mediaTotal) {
+          u = URL.createObjectURL(new Blob([bytes], { type: t }));
+          urls.push(u);
+        }
       } catch {}
       blobs.set(path, u); return u;
     }
@@ -155,12 +168,12 @@ export function createReader(ctx) {
     try {
       const nav = Object.values(items).find(i => /(^|\s)nav(\s|$)/.test(i.props)), ncx = spineEl && items[spineEl.getAttribute("toc")];
       if (nav && zip.has(nav.path)) {
-        const navs = [...htmlDoc(await txt(nav.path)).getElementsByTagNameNS("*", "nav")];
+        const navs = [...byTag(htmlDoc(await txt(nav.path)), "nav")];
         const n = navs.find(x => /(^|\s)toc(\s|$)/.test(x.getAttribute("epub:type") || x.getAttributeNS("http://www.idpf.org/2007/ops", "type") || "")) || navs[0];
-        if (n) tocList = [...n.getElementsByTagNameNS("*", "a")].map(a => [hrefKey(nav.path, a.getAttribute("href")), a.textContent.replace(/\s+/g, " ").trim()]);
+        if (n) tocList = [...byTag(n, "a")].map(a => [hrefKey(nav.path, a.getAttribute("href")), a.textContent.replace(/\s+/g, " ").trim()]);
       }
-      if (!tocList.length && ncx && zip.has(ncx.path)) tocList = [...xmlDoc(await txt(ncx.path)).getElementsByTagNameNS("*", "navPoint")].map(p => {
-        const l = p.getElementsByTagNameNS("*", "text")[0], c = p.getElementsByTagNameNS("*", "content")[0];
+      if (!tocList.length && ncx && zip.has(ncx.path)) tocList = [...byTag(xmlDoc(await txt(ncx.path)), "navPoint")].map(p => {
+        const l = byTag(p, "text")[0], c = byTag(p, "content")[0];
         return [hrefKey(ncx.path, c && c.getAttribute("src")), l ? l.textContent.replace(/\s+/g, " ").trim() : ""]; });
     } catch { tocList = []; }
     tocList = tocList.filter(x => x[1]);
@@ -172,16 +185,17 @@ export function createReader(ctx) {
     const flush = () => { if (cur.html || cur.url || cur.imageUrl || cur.video) pages.push({ pageNumber: pages.length + 1, text: cur.text, spans: [], html: cur.html, links: [], chapter: tocList.length ? "" : cur.ch, url: cur.url || null, imageUrl: cur.imageUrl || "", video: cur.video || null, style: { align: "left" }, tr: null }); fresh(); };
     const place = () => { pend.forEach(k => { if (!(k in ids)) ids[k] = pages.length; }); pend = []; };
     fresh();
-    function walk(n, imgs) {
+    function walk(n, imgs, depth = 0) {
+      if (depth > LIM.maxDepth || pages.length >= LIM.pages) return;
       for (const c of n.childNodes) {
         if (c.nodeType !== 1) continue;
         const t = c.localName;
         const yv = vidOf(c); if (yv) setVid(yv);                    // YouTube marker / iframe / link -> this page's video
-        if (c.hasAttribute("data-eb-tr")) { const ln = (c.getAttribute("data-eb-tr") || "").trim().slice(0, 40); if (ln && ln !== "__proto__" && (ln in fileTr || Object.keys(fileTr).length < LIM.langs)) fileTr[ln] = trOf(c); continue; }
+        if (c.hasAttribute("data-eb-tr")) { const ln = (c.getAttribute("data-eb-tr") || "").trim().slice(0, 40); if (ln && !isForbiddenKey(ln) && (ln in fileTr || Object.keys(fileTr).length < LIM.langs)) fileTr[ln] = trOf(c); continue; }
         if (c.hasAttribute("data-eb-yt") || SKIP.has(t)) continue;
         if (c.id) pend.push(path + "#" + c.id);
         if (t === "img" || t === "image") { addImg(c, imgs); continue; }
-        if (BLK.has(t)) block(c, t, imgs); else walk(c, imgs);
+        if (BLK.has(t)) block(c, t, imgs); else walk(c, imgs, depth + 1);
       }
     }
     function addImg(c, imgs) {
@@ -192,14 +206,15 @@ export function createReader(ctx) {
     const pCss = (c, t) => { const al = /text-align:\s*(center|right|justify)/.exec(c.getAttribute("style") || ""); return /^h[1-6]$/.test(t) ? HEAD[t] : al ? "text-align:" + al[1] : ""; };
     function trOf(sec) {   // one hidden translation block -> { text, html, spans, links, chapter } in the reader's small HTML subset
       let html = "", text = "", n = 0;
-      (function w(x) {
+      (function w(x, depth) {
+        if (depth > LIM.maxDepth) return;
         for (const c of x.childNodes) {
           if (c.nodeType !== 1 || ++n > LIM.nodes) continue;
           const t = c.localName; if (SKIP.has(t)) continue;
           if (BLK.has(t)) { const tx = c.textContent.replace(/\s+/g, " ").trim(); if (!tx) continue; const css = pCss(c, t); html += "<p" + (css ? ' data-s="' + css + '"' : "") + ">" + (t === "li" ? "• " : "") + inl(c, t === "pre") + "</p>"; text += (text ? "\n" : "") + tx; }
-          else w(c);
+          else w(c, depth + 1);
         }
-      })(sec);
+      })(sec, 0);
       return { text: text.slice(0, LIM.text), html: html.slice(0, LIM.html), spans: [], links: [], chapter: (sec.getAttribute("data-eb-ch") || "").slice(0, 200) };
     }
     function block(c, t, imgs) {
@@ -218,19 +233,19 @@ export function createReader(ctx) {
     for (const it of spine) {
       if (pages.length >= LIM.pages) break;
       path = it.path; pend = [path]; firstOf[path] = pages.length;
-      let doc; try { doc = htmlDoc(await txt(path)); } catch { continue; }
+      let doc; try { doc = htmlDoc(await txt(path)); } catch (e) { if (e instanceof UErr) throw e; continue; }
       const body = doc.body || doc.documentElement; if (!body) continue;
       const imgs = new Map();   // load this chapter's pictures first, so the walk below stays synchronous
       for (const im of body.querySelectorAll("img,image")) { const h = im.getAttribute("src") || im.getAttribute("href") || im.getAttribute("xlink:href"); if (!h) continue;
-        const ext = httpsUrl(im.getAttribute("data-eb-img-src") || "", REMOTE_IMG_HOSTS);   // remote picture recorded by EPUB Packer
-        if (/^https?:\/\//i.test(h.trim())) { imgs.set(im, { u: "", ext: ext || httpsUrl(h, REMOTE_IMG_HOSTS) }); continue; }   // external <img src="https://...">
+        const ext = httpsUrl(im.getAttribute("data-eb-img-src") || "", getRemoteImgHosts());   // remote picture recorded by EPUB Packer
+        if (/^https?:\/\//i.test(h.trim())) { imgs.set(im, { u: "", ext: ext || httpsUrl(h, getRemoteImgHosts()) }); continue; }   // external <img src="https://...">
         const p = rp(path, h); imgs.set(im, { u: await blobOf(p, (byPath[p] || {}).type), ext }); }
       fileTr = {}; maxc = body.querySelector("[data-eb-tr]") ? Infinity : MAXC;   // a multi-language page file stays ONE page, so every language lines up
       walk(body, imgs); flush();
       const fp = pages[firstOf[path]];
       if (fp && Object.keys(fileTr).length && firstOf[path] < pages.length) fp.tr = Object.assign(fp.tr || {}, fileTr);
     }
-    if (!pages.length) throw new UErr("No readable text was found. The book may be copy-protected (DRM).");
+    if (!pages.length) throw new UErr("No readable text was found in this EPUB.");
     tocList.forEach(([k, label]) => {
       let i = k in ids ? ids[k] : firstOf[k.split("#")[0]];
       if (i === undefined) return; i = Math.min(i, pages.length - 1);
@@ -238,7 +253,7 @@ export function createReader(ctx) {
     });
     // multi-language / audio / author photo / watermark written by EPUB Packer (<meta property="eb:...">)
     const eb = {};
-    for (const m of opf.getElementsByTagNameNS("*", "meta")) { const k = m.getAttribute("property") || ""; if (k.startsWith("eb:") && !(k in eb)) eb[k] = (m.textContent || "").trim(); }
+    for (const m of byTag(opf, "meta")) { const k = m.getAttribute("property") || ""; if (k.startsWith("eb:") && !(k in eb)) eb[k] = (m.textContent || "").trim(); }
     const jsonOf = k => { try { return eb[k] && eb[k].length < 400000 ? JSON.parse(eb[k]) : null; } catch { return null; } };
     const cl = v => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, 40);
     let ebLangs = jsonOf("eb:langs"); ebLangs = Array.isArray(ebLangs) ? ebLangs.map(cl).filter((n, i, a) => n && n !== "__proto__" && a.findIndex(z => z.toLowerCase() === n.toLowerCase()) === i).slice(0, LIM.langs) : [];   // case-insensitive: "English" and "english" share one bookmark slice, so they must be one language
@@ -250,7 +265,7 @@ export function createReader(ctx) {
     const audBlobs = new Map();
     async function audioOf(ref) {   // https link, or a file inside the EPUB -> a playable URL ("" if unusable)
       ref = String(ref || "").trim(); if (!ref) return "";
-      if (/^https?:\/\//i.test(ref)) return httpsUrl(ref, REMOTE_AUDIO_HOSTS);
+      if (/^https?:\/\//i.test(ref)) return httpsUrl(ref, getRemoteAudioHosts());
       const ap = rp(opfPath, ref); if (audBlobs.has(ap)) return audBlobs.get(ap);
       let u = "";
       try {
@@ -273,7 +288,7 @@ export function createReader(ctx) {
     }
     // metadata + cover
     let cover = ""; const ci = Object.values(items).find(i => /(^|\s)cover-image(\s|$)/.test(i.props));
-    const cm = [...opf.getElementsByTagNameNS("*", "meta")].find(m => m.getAttribute("name") === "cover");
+    const cm = [...byTag(opf, "meta")].find(m => m.getAttribute("name") === "cover");
     const co = ci || (cm && items[cm.getAttribute("content")]); if (co) cover = await blobOf(co.path, co.type);
     const ids2 = first(opf, "identifier");
     const ctr = [...opf.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/", "contributor")].map(e => [e.getAttribute("opf:role") || "", e.textContent.replace(/\s+/g, " ").trim()]).filter(x => x[1]);
@@ -307,9 +322,7 @@ export function createReader(ctx) {
       loadMarks(); loadLine(); toc.hidden = true; buildPanel();
       show();
       setWatermark(book.meta.watermark || "");
-      let at = 0;
-      try { const v = localStorage.getItem("eb-pos-" + book.meta.id) || "", m = /^i(\d+)$/.exec(v);   // new format "i<index>"; an old plain number was a pageNumber
-        if (m) at = +m[1]; else if (/^\d+$/.test(v)) { const k = book.pages.findIndex(q => q.pageNumber === +v); at = k > 0 ? k : 0; } } catch {}
+      let at = readValidatedPosition(book.meta.id, book.pages);
       go(Math.max(0, Math.min(book.pages.length - 1, at)));
       emit("reader:open", { title: book.meta.title, id: book.meta.id, pages: book.pages.length });
     } finally { opening = false; }
@@ -376,7 +389,7 @@ export function createReader(ctx) {
   function bookUrl(src) {
     let u; try { u = new URL(String(src), location.href); } catch { throw new UErr("Invalid book address."); }
     if (!/^https?:$/.test(u.protocol) || u.origin !== location.origin || u.username || u.password) throw new UErr("Books can only be opened from this site.");
-    if (!BOOK_PREFIXES.some(p => u.pathname.startsWith(p.endsWith("/") ? p : p + "/")) || !/\.(epub|nbe)$/i.test(u.pathname)) throw new UErr("This book address is not allowed.");
+    if (!getBookPrefixes().some(p => u.pathname.startsWith(p.endsWith("/") ? p : p + "/")) || !/\.(epub|nbe)$/i.test(u.pathname)) throw new UErr("This book address is not allowed.");
     return u.href;
   }
   async function fetchBook(src) {   // cookies are sent (same-origin) so the server can authorise; the response is size-capped while streaming
@@ -407,9 +420,9 @@ export function createReader(ctx) {
       else if (wake) { const w = wake; wake = null; await w.release(); }
     } catch { wake = null; }
   }
-  document.addEventListener("visibilitychange", () => { if (book && document.visibilityState === "visible") keepAwake(true); });
+  onDoc("visibilitychange", () => { if (book && document.visibilityState === "visible") keepAwake(true); });
   // the phone's Back button closes the book instead of leaving the page
-  window.addEventListener("popstate", () => { if (book) close(true); });
+  onWin("popstate", () => { if (book) close(true); });
 
   function show() {
     host.classList.add("reading"); document.body.classList.add("nb-epub-reading");
@@ -423,7 +436,7 @@ export function createReader(ctx) {
     updateLayout();
     R.scrollIntoView({ block: "nearest" });
     R.focus({ preventScroll: true });
-    if (touchUI.matches) hintOnce("eb-hint-open", 2, "Tap the middle of the page to hide or show the menus. Tap the left or right edge to turn pages.");
+    if (touchUI.matches) hintHide();
   }
   function close(fromPop) {
     const wasOpen = !!book;
@@ -453,7 +466,9 @@ export function createReader(ctx) {
     return s.clientHeight > 0 && s.clientWidth >= 480 && s.clientWidth / s.clientHeight >= 1.25;
   }
   function updateLayout() { R.classList.toggle("wide", isWide()); }
-  new ResizeObserver(() => { updateLayout(); if (book) { flush(); if (book.pages[idx] && book.pages[idx].info) syncStep(); wmReflowSoon(); } }).observe($("stage"));
+  const stageRo = new ResizeObserver(() => { updateLayout(); if (book && !turning) { flush(); if (book.pages[idx] && book.pages[idx].info) syncStep(); wmReflowSoon(); } });
+  stageRo.observe($("stage"));
+  observers.push(stageRo);
 
   /* ---------- page-turn animations ---------- */
   function cloneKeep(src) {   // deep clone that re-applies inline styles through the CSSOM, so a strict style-src (no 'unsafe-inline') can never strip them from the copy
@@ -464,27 +479,68 @@ export function createReader(ctx) {
     } catch {}
     return dst;
   }
-  function turn(forward) {
+    function turn(forward) {
     const stage = $("stage"), live = $("book");
-    stage.querySelectorAll(".leaf,.under-shadow").forEach(n => n.remove());
+    stage.querySelectorAll(".leaf,.under-shadow,.under-page,.dleaf,.sp").forEach(n => n.remove());
+    stagePeek(0);
     const leaf = cloneKeep(live);
     leaf.removeAttribute("id"); noFrames(leaf);
     leaf.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
     leaf.classList.add("leaf"); if (!forward) leaf.classList.add("back");
     leaf.setAttribute("aria-hidden", "true");
-    leaf.style.transformOrigin = forward ? "left center" : "right center";
+    leaf.style.transformOrigin = "left center";
     const shade = document.createElement("div"); shade.className = "under-shadow";
     const oldScroll = $("txt").scrollTop;
+    // Keep live book visible underneath so the new page is revealed naturally as the old page turns away
     stage.append(shade, leaf);
     const lt = leaf.querySelector(".txt"); if (lt) lt.scrollTop = oldScroll;
-    const angle = forward ? -100 : 100, dur = 650, ease = "cubic-bezier(.55,.05,.25,1)";
-    const a = leaf.animate([
-      { transform: "rotateY(0deg)", filter: "brightness(1)" },
-      { transform: "rotateY(" + angle + "deg)", filter: "brightness(.75)" }
-    ], { duration: dur, easing: ease, fill: "forwards" });
-    shade.animate([{ opacity: .35 }, { opacity: 0 }], { duration: dur, easing: "ease-out", fill: "forwards" });
-    const done = () => { leaf.remove(); shade.remove(); };
-    a.onfinish = done; a.oncancel = done;
+    const dur = 460, ease = "cubic-bezier(.32,.08,.24,1)";
+    function doneSingle() {
+      leaf.remove(); shade.remove();
+      live.style.visibility = "";
+    }
+    turning = true; flipDone = doneSingle;
+    flipTimer = setTimeout(() => finishFlip(), dur + 80);
+    const a = leaf.animate(
+      [{ transform: "rotateY(0deg)" }, { transform: "rotateY(-105deg)" }],
+      { duration: dur, easing: ease, fill: "forwards" }
+    );
+    shade.animate([{ opacity: .24 }, { opacity: 0 }], { duration: dur, easing: "ease-out", fill: "forwards" });
+    a.onfinish = () => finishFlip();
+    a.oncancel = () => finishFlip();
+  }
+  function turnBack(snapOld) {
+    const stage = $("stage"), live = $("book");
+    stage.querySelectorAll(".leaf,.under-shadow,.under-page,.dleaf,.sp").forEach(n => n.remove());
+    stagePeek(0);
+    const under = document.createElement("div");
+    under.className = "under-page";
+    under.setAttribute("aria-hidden", "true");
+    under.appendChild(cloneKeep(snapOld.node));
+    const ut = under.querySelector(".txt"); if (ut) ut.scrollTop = snapOld.top;
+    const leaf = cloneKeep(live);
+    leaf.removeAttribute("id"); noFrames(leaf);
+    leaf.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
+    leaf.classList.add("leaf", "back");
+    leaf.setAttribute("aria-hidden", "true");
+    leaf.style.transformOrigin = "left center";
+    const shade = document.createElement("div"); shade.className = "under-shadow";
+    live.style.visibility = "hidden";
+    stage.append(under, shade, leaf);
+    const dur = 460, ease = "cubic-bezier(.22,.61,.36,1)";
+    function doneBack() {
+      leaf.remove(); shade.remove(); under.remove();
+      live.style.visibility = "";
+    }
+    turning = true; flipDone = doneBack;
+    flipTimer = setTimeout(() => finishFlip(), dur + 80);
+    const a = leaf.animate(
+      [{ transform: "rotateY(-105deg)" }, { transform: "rotateY(0deg)" }],
+      { duration: dur, easing: ease, fill: "forwards" }
+    );
+    shade.animate([{ opacity: .24 }, { opacity: 0 }], { duration: dur, easing: "ease-out", fill: "forwards" });
+    a.onfinish = () => finishFlip();
+    a.oncancel = () => finishFlip();
   }
 
   /* ---------- text styling: the book's per-page style + the reader's own overrides ---------- */
@@ -558,31 +614,13 @@ export function createReader(ctx) {
     else ["--info-bg", "--info-ink", "--info-name"].forEach(k => bk.style.removeProperty(k));
     recolor(story, base, color || themeInk());
   }
-  // Rich story text: the .epub carries a small whitelisted HTML subset (<p>, <span style>, <br>).
+  // Rich story text: the .epub carries a small whitelisted HTML subset (<p>, <span style>, <br>, <a>).
   // Everything is re-built element by element here, so nothing else in the file can ever reach the page.
-  const safeHref = v => { v = String(v || "").trim().slice(0, 2048); if (/^www\./i.test(v)) v = "https://" + v;
-    let u; try { u = new URL(v); } catch { return ""; }
-    return !u.username && !u.password && /^(https?:|mailto:|tel:)$/.test(u.protocol) ? u.href : ""; };
-  function safeCss(attr, para) {
-    const out = [];
-    String(attr || "").split(";").forEach(d => {
-      const k = d.indexOf(":"); if (k < 0) return;
-      const p = d.slice(0, k).trim().toLowerCase(), v = d.slice(k + 1).trim().toLowerCase();
-      if ((p === "color" || p === "background-color") && /^#[0-9a-f]{6}$/.test(v)) out.push(p + ":" + v);
-      else if (p === "font-weight" && v === "700") out.push("font-weight:700");
-      else if (p === "font-style" && v === "italic") out.push("font-style:italic");
-      else if (p === "text-decoration" && /^(underline|line-through|underline line-through)$/.test(v)) out.push("text-decoration:" + v);
-      else if (p === "font-size" && /^\d(\.\d{1,2})?em$/.test(v) && parseFloat(v) >= 0.5 && parseFloat(v) <= 3) out.push("font-size:" + v);
-      else if (p === "vertical-align" && /^(sub|super)$/.test(v)) out.push("vertical-align:" + v);
-      else if (p === "font-size" && v === "smaller") out.push("font-size:smaller");
-      else if (p === "text-align" && para && /^(left|center|right|justify)$/.test(v)) out.push("text-align:" + v);
-    });
-    return out.join(";");
-  }
   function richInto(story, html) {
     const doc = new DOMParser().parseFromString("<!doctype html><body>" + String(html).slice(0, LIM.html), "text/html");
     let nodes = 0;
     const inline = (parent, node, depth) => {
+      if (depth > Math.min(8, LIM.maxDepth)) return;
       node.childNodes.forEach(c => {
         if (++nodes > LIM.nodes) return;
         if (c.nodeType === 3) parent.appendChild(document.createTextNode(c.nodeValue));
@@ -628,16 +666,8 @@ export function createReader(ctx) {
       el.normalize(); story.appendChild(el);
     });
   }
-const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLowerCase(); return u.hostname === h || u.hostname.endsWith("." + h); });
-  function httpsUrl(v, hosts) {   // https only (or this exact origin, for http://localhost staging); no credentials; optional host allow-list
-    if (typeof v !== "string" || !v.trim() || v.length > 2048) return "";
-    let u; try { u = new URL(v.trim(), location.href); } catch { return ""; }
-    const same = u.origin !== "null" && u.origin === location.origin;
-    if (!(u.protocol === "https:" || (same && u.protocol === "http:")) || u.username || u.password || (!same && !hostOk(u, hosts))) return "";
-    return u.href;
-  }
-  const srcOf = p => httpsUrl(p.imageUrl, REMOTE_IMG_HOSTS) || p.url;
-  const vidId = p => ALLOW_YOUTUBE && p.video && p.video.type === "youtube" && YT_ID.test(p.video.id || "") ? p.video.id : "";
+  const srcOf = p => httpsUrl(p.imageUrl, getRemoteImgHosts()) || p.url;
+  const vidId = p => isYoutubeAllowed() && p.video && p.video.type === "youtube" && YT_ID.test(p.video.id || "") ? p.video.id : "";
   function clearVid() { $("art").querySelectorAll(".eb-vid,.eb-play,.eb-info").forEach(x => x.remove()); }
   function applyImg(p, n) {
     const img = $("img"), s = srcOf(p), has = !!s || !!vidId(p);
@@ -647,21 +677,32 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     clearVid();
     if (s) {
       img.referrerPolicy = "no-referrer";
+      img.decoding = "async";
+      img.loading = "lazy";
+      img.onload = () => {
+        if (img.naturalWidth * img.naturalHeight > LIM.maxImagePixels) {
+          img.removeAttribute("src");
+          if (!vidId(p)) $("book").classList.add("no-art");
+        }
+      };
       img.onerror = () => {   // remote image failed: use the stored (packed) picture, or hide the art if there is none
         img.onerror = null;
         if (p.url && img.src !== p.url) img.src = p.url;
         else if (!p.url) { img.removeAttribute("src"); if (!vidId(p)) $("book").classList.add("no-art"); }
       };
       img.src = s; img.alt = "Page " + n;
-    } else { img.removeAttribute("src"); img.alt = ""; }
+    } else { img.onload = null; img.removeAttribute("src"); img.alt = ""; }
     const vid = vidId(p);
     if (vid) {
       const box = document.createElement("div"); box.className = "eb-vid";
       const fr = document.createElement("iframe");
       fr.src = "https://www.youtube-nocookie.com/embed/" + vid + "?rel=0&playsinline=1";
-      fr.title = "YouTube video"; fr.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen"; fr.allowFullscreen = true;
+      fr.title = "YouTube video";
+      fr.allow = "encrypted-media; picture-in-picture; fullscreen";
+      fr.allowFullscreen = true;
+      fr.loading = "lazy";
       fr.referrerPolicy = "strict-origin-when-cross-origin";
-      fr.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox");
+      fr.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
       box.appendChild(fr); $("art").appendChild(box);
     }
   }
@@ -678,7 +719,8 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   const restyle = () => { if (book) styleTxt($("txt"), $("story"), book.pages[idx].style); };
 
   function flush() {
-    $("stage").querySelectorAll(".leaf,.dleaf,.sp,.under-shadow").forEach(n => n.remove());
+    $("book").style.visibility = "";
+    $("stage").querySelectorAll(".leaf,.dleaf,.sp,.under-shadow,.under-page").forEach(n => n.remove());
     if (pending) { const f = pending; pending = null; f(); }
   }
 
@@ -696,64 +738,106 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     hs.appendChild(cloneKeep(snap.node)); hs._top = snap.top;
     return hs;
   }
-  function spreadTurn(forward, snapA) {                   // call AFTER the live book already shows the new page
-    const stage = $("stage"), snapB = snapBook();
+  function spreadTurn(forward, snapA) {
+    const stage = $("stage"), live = $("book"), snapB = snapBook();
+    stage.querySelectorAll(".leaf,.under-shadow,.dleaf,.sp").forEach(n => n.remove());
+    stagePeek(0);
     const face = (snap, side, back) => {
       const f = document.createElement("div"); f.className = "face" + (back ? " back" : "");
       f.setAttribute("aria-hidden", "true"); f.appendChild(halfOf(snap, side));
       const sh = document.createElement("div"); sh.className = "shade"; f.appendChild(sh);
       return f;
     };
-    // the half that is NOT turning keeps showing the old page until the leaf lands on it
     const cover = document.createElement("div"); cover.className = "sp " + (forward ? "L" : "R");
     cover.setAttribute("aria-hidden", "true"); cover.appendChild(halfOf(snapA, forward ? "L" : "R"));
+    // Fill the turning half with the NEW page under the leaf so mid-flip never shows a hole or a double image
+    const under = document.createElement("div"); under.className = "sp " + (forward ? "R" : "L");
+    under.setAttribute("aria-hidden", "true"); under.appendChild(halfOf(snapB, forward ? "R" : "L"));
     const leaf = document.createElement("div"); leaf.className = "dleaf " + (forward ? "fwd" : "bwd");
     const front = face(snapA, forward ? "R" : "L", false), back = face(snapB, forward ? "L" : "R", true);
     leaf.append(front, back);
-    stage.append(cover, leaf);
-    [[cover, snapA], [front, snapA], [back, snapB]].forEach(([el, s]) => { const t = el.querySelector(".txt"); if (t) t.scrollTop = s.top; });
-    const dur = 750, ease = "cubic-bezier(.55,.05,.25,1)";
-    const a = leaf.animate([
-      { transform: "rotateY(0deg)" },
-      { transform: "rotateY(" + (forward ? -180 : 180) + "deg)" }
-    ], { duration: dur, easing: ease, fill: "forwards" });
-    front.querySelector(".shade").animate([{ opacity: 0 }, { opacity: .45, offset: .5 }, { opacity: .45 }], { duration: dur, easing: ease, fill: "forwards" });
-    back.querySelector(".shade").animate([{ opacity: .45 }, { opacity: .45, offset: .5 }, { opacity: 0 }], { duration: dur, easing: ease, fill: "forwards" });
-    a.onfinish = a.oncancel = flush;
+    live.style.visibility = "hidden";
+    stage.append(cover, under, leaf);
+    [[cover, snapA], [under, snapB], [front, snapA], [back, snapB]].forEach(([el, s]) => { const t = el.querySelector(".txt"); if (t) t.scrollTop = s.top; });
+    const dur = 580, ease = "cubic-bezier(.42,0,.58,1)", ang = forward ? -180 : 180;
+    function doneSpread() {
+      live.style.visibility = "";
+      flush();
+    }
+    turning = true; flipDone = doneSpread;
+    flipTimer = setTimeout(() => finishFlip(), dur + 80);
+    // Swap faces exactly at 90deg on the same clock as the flip (symmetric ease => 50% time = 90deg)
+    const swap = () => ({ duration: dur, easing: "linear", fill: "both" });
+    front.animate([{ visibility: "visible", offset: 0 }, { visibility: "visible", offset: .5 }, { visibility: "hidden", offset: .5001 }, { visibility: "hidden", offset: 1 }], swap());
+    back.animate([{ visibility: "hidden", offset: 0 }, { visibility: "hidden", offset: .5 }, { visibility: "visible", offset: .5001 }, { visibility: "visible", offset: 1 }], swap());
+    const a = leaf.animate(
+      [{ transform: "rotateY(0deg)" }, { transform: "rotateY(" + ang + "deg)" }],
+      { duration: dur, easing: ease, fill: "forwards" }
+    );
+    front.querySelector(".shade").animate([{ opacity: 0 }, { opacity: .34 }], { duration: dur, easing: ease, fill: "forwards" });
+    back.querySelector(".shade").animate([{ opacity: .34 }, { opacity: 0 }], { duration: dur, easing: ease, fill: "forwards" });
+    a.onfinish = () => finishFlip();
+    a.oncancel = () => finishFlip();
   }
 
   function savePos() {
-    try { if (book && book.meta && book.meta.id) localStorage.setItem("eb-pos-" + book.meta.id, "i" + idx); } catch {}
+    if (book && book.meta && book.meta.id) saveValidatedPosition(book.meta.id, idx);
     if (book) emit("reader:pagechange", { page: idx, total: book.pages.length });
   }
   function indSync() {   // header "Page n / N · chapter" for the page on screen (also after a language switch)
     let ch = ""; for (let k = idx; k >= 0; k--) if (book.pages[k].chapter) { ch = String(book.pages[k].chapter); break; }
     $("ind").textContent = indText(ch); $("ind").title = ch;
   }
+  let turning = false, flipTimer = 0, flipDone = null;
+  function finishFlip() {
+    if (!turning && !flipDone) return;
+    if (flipTimer) { clearTimeout(flipTimer); flipTimer = 0; }
+    const fn = flipDone; flipDone = null; turning = false; stagePeek(0);
+    try {
+      $("stage").querySelectorAll(".leaf,.dleaf").forEach(n => {
+        try { n.getAnimations().forEach(a => { a.finished?.catch?.(() => {}); a.cancel(); }); } catch {}
+      });
+    } catch {}
+    try { if (typeof fn === "function") fn(); } catch {}
+    $("book").style.visibility = "";
+  }
+  function stagePeek(dir) {
+    const stage = $("stage");
+    stage.classList.toggle("nb-peek-fwd", dir > 0);
+    stage.classList.toggle("nb-peek-bwd", dir < 0);
+  }
   function go(i) {
     if (!book) return;
+    // Cut short mid-flip instead of locking — stops the "stuck" feel
+    if (turning) { finishFlip(); flush(); }
     i = Math.trunc(Number(i)); if (!Number.isFinite(i)) return;
     const target = Math.max(0, Math.min(book.pages.length - 1, i));
     if (hasSplit() && rendered) {
-      if (idx === 0 && !tv && i === 1) { flush(); if (!reduceMotion.matches) turn(true); tv = true; syncStep(); return; }
-      if (idx === 0 && tv && i === -1) { flush(); if (!reduceMotion.matches) turn(false); tv = false; syncStep(); return; }
+      if (idx === 0 && !tv && i === 1) { flush(); if (pageSoundPref) playPageTurnSound(true); if (!reduceMotion.matches) turn(true); tv = true; syncStep(); return; }
+      if (idx === 0 && tv && i === -1) { flush(); if (pageSoundPref) playPageTurnSound(false); const snapOld = !reduceMotion.matches ? snapBook() : null; tv = false; syncStep(); if (snapOld) turnBack(snapOld); return; }
       if (idx === 0 && target === 0) { if (tv) { tv = false; syncStep(); } return; }
       tv = idx === 1 && i === 0;                               // stepping back from page 1 lands on the title step
     } else if (target !== 0) tv = false;
     if (rendered && target === idx && !(target === 0 && hasSplit())) return;
     flush();
     const forward = target > idx, animate = rendered && !reduceMotion.matches;
+    if (rendered && pageSoundPref) playPageTurnSound(forward);
     const p = book.pages[target];
-    let snapA = null;
-    if (animate) { if (isWide()) snapA = snapBook(); else turn(forward); }
+    let snapA = null, snapSingleBack = null;
+    if (animate) {
+      if (isWide()) snapA = snapBook();
+      else if (forward) turn(true);
+      else snapSingleBack = snapBook();
+    }
     rendered = true;
     idx = target; savePos();
     applyImg(p, pageNo().n);
     applyTxt(p);
+    if (book.pages[idx].info) syncStep();
     if (snapA) spreadTurn(forward, snapA);
+    else if (snapSingleBack) turnBack(snapSingleBack);
     indSync(); refreshMark(); if (!toc.hidden) markToc();
     $("prev").disabled = idx === 0; $("next").disabled = idx === book.pages.length - 1;
-    if (book.pages[idx].info) syncStep();
   }
 
   /* ---------- watermark (inside the reader only) ---------- */
@@ -769,12 +853,14 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     wmEl.style.backgroundImage = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`; wmSeen = wmEl.style.cssText;
   }
   // deterrent only: puts the watermark back if it is removed or restyled from the page (devtools users can still beat this)
-  new MutationObserver(() => {
+  const wmMo = new MutationObserver(() => {
     if (!wmOn) return;
     if (wmEl.parentNode !== R) R.appendChild(wmEl);
     wmEl.removeAttribute("hidden"); wmEl.removeAttribute("class");
     if (wmEl.style.cssText !== wmSeen) wmEl.style.cssText = wmSeen;
-  }).observe(R, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "hidden", "class"] });
+  });
+  wmMo.observe(R, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "hidden", "class"] });
+  observers.push(wmMo);
 
   /* ---------- opening files ---------- */
   const msg = (t, err) => {
@@ -784,7 +870,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   };
   async function guarded(fn) {
     try { msg("Opening book…"); await fn(); msg(""); queued = null; }
-    catch (e) { msg(e instanceof UErr ? e.message : "Could not open this book. The file may be damaged.", true); if (!(e instanceof UErr)) console.warn("EPUB open failed", e); }
+    catch (e) { msg(e instanceof UErr ? e.message : "Could not open this book. The file may be damaged.", true); }
   }
   async function fromFile(f) {
     if (!f) return;
@@ -800,7 +886,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   const triggerRead = $("triggerRead"), fileInput = $("file"), drop = $("showcase-section");
   if (triggerRead && fileInput) {
     triggerRead.onclick = () => { const s = triggerRead.dataset.src; s ? fromUrl(s) : fileInput.click(); };
-    fileInput.onchange = e => { fromFile(e.target.files[0]); e.target.value = ""; };
+    fileInput.onchange = e => { fromFile(tgt(e).files[0]); tgt(e).value = ""; };
   }
   if (drop) {
     ["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
@@ -808,17 +894,26 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     drop.addEventListener("drop", e => fromFile(e.dataTransfer.files[0]));
   }
   if (cfg.allowFilePicker) {
-    window.addEventListener("dragover", e => e.preventDefault());
-    window.addEventListener("drop", e => e.preventDefault());
+    onWin("dragover", e => e.preventDefault());
+    onWin("drop", e => e.preventDefault());
   }
 
   /* ---------- contents panel: chapters + the reader's own page marks ---------- */
-  const ICON = {"bookmark": "<path d=\"M6 3h12v18l-6-4-6 4z\"/>", "line": "<path d=\"M4 6h16M4 18h16\"/><path d=\"M4 12h12\" stroke-width=\"3.4\"/>", "nextmark": "<path d=\"M4 3h9v16l-4.5-3L4 19z\"/><path d=\"M16 10l4 3-4 3\"/>", "toc": "<path d=\"M8 6h13M8 12h13M8 18h13\"/><circle cx=\"3.5\" cy=\"6\" r=\"1\"/><circle cx=\"3.5\" cy=\"12\" r=\"1\"/><circle cx=\"3.5\" cy=\"18\" r=\"1\"/>", "theme": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 3a9 9 0 0 1 0 18z\" fill=\"currentColor\"/>", "fs": "<path d=\"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5\"/>", "fsx": "<path d=\"M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5\"/>", "x": "<path d=\"M6 6l12 12M18 6L6 18\"/>", "left": "<path d=\"M15 5l-7 7 7 7\"/>", "right": "<path d=\"M9 5l7 7-7 7\"/>", "book": "<path d=\"M3 5.5C5 4.5 8.5 4.5 12 6.5c3.5-2 7-2 9-1v13c-2-1-5.5-1-9 1-3.5-2-7-2-9-1z\"/><path d=\"M12 6.5v13\"/>", "folder": "<path d=\"M3 6h6l2 2.5h10V19H3z\"/>"};
-  const icon = (n, w) => `<svg class="eb-i" viewBox="0 0 24 24" width="${w || 18}" height="${w || 18}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
+  const ICON_SHAPES = {
+    bookmark: [{ tag: "path", attrs: { d: "M6 3h12v18l-6-4-6 4z" } }],
+    fs: [{ tag: "path", attrs: { d: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" } }],
+    fsx: [{ tag: "path", attrs: { d: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" } }],
+    x: [{ tag: "path", attrs: { d: "M6 6l12 12M18 6L6 18" } }],
+    play: [{ tag: "path", attrs: { d: "M8 5v14l11-7z" } }],
+    pause: [{ tag: "path", attrs: { d: "M6 5h4v14H6zM14 5h4v14h-4z" } }]
+  };
+  const iconEl = (n, w) => createSvgIcon(ICON_SHAPES[n] || [], w || 18, n === "play" || n === "pause" ? { fill: "currentColor", noStroke: true } : {});
   /* ---------- top menu: slides sideways when the screen is too narrow ---------- */
   const hs = $("eb-hs"), hPrev = $("eb-hprev"), hNext = $("eb-hnext");
   function hnav() { hPrev.hidden = hs.scrollLeft <= 2; hNext.hidden = hs.scrollLeft >= hs.scrollWidth - hs.clientWidth - 2; }
-  hs.addEventListener("scroll", hnav, { passive: true }); new ResizeObserver(hnav).observe(hs); window.addEventListener("resize", hnav);
+  hs.addEventListener("scroll", hnav, { passive: true });
+  const hsRo = new ResizeObserver(hnav); hsRo.observe(hs); observers.push(hsRo);
+  onWin("resize", hnav);
   const hstep = d => hs.scrollBy({ left: d * Math.max(120, hs.clientWidth * 0.7), behavior: "smooth" });
   hPrev.onclick = () => hstep(-1); hNext.onclick = () => hstep(1);
 
@@ -843,10 +938,15 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   }
   function initLang() {
     const L = langList(); langSel.textContent = "";
-    book._lk = "eb-lang:" + String(book.meta.id || book.meta.title || "book").slice(0, 80); book._t0 = book.meta.title;
+    const safeBookId = sanitizeStorageKeyPart(book.meta.id || book.meta.title || "book", 80);
+    book._lk = "lang:" + safeBookId;
+    book._lkLegacy = "eb-lang:" + String(book.meta.id || book.meta.title || "book").slice(0, 80);
+    book._t0 = book.meta.title;
     if (L.length < 2) { langSel.hidden = true; book.lang = ""; closePop(); syncLangUI(); hnav(); return; }
     L.forEach(n => langSel.add(new Option(n, n)));
-    let want = L.includes(book.meta.curLang) ? book.meta.curLang : L[0]; try { const s = localStorage.getItem(langKey()); if (s && L.includes(s)) want = s; } catch {}
+    let want = L.includes(book.meta.curLang) ? book.meta.curLang : L[0];
+    const s = storageGet(book._lk, book._lkLegacy);
+    if (s && L.includes(s)) want = s;
     langSel.value = want; langSel.hidden = false; applyLang(want); closePop(); syncLangUI(); hnav();
   }
   langSel.onchange = () => {
@@ -872,11 +972,10 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   const AUD_MIME = /^(audio\/(mpeg|mp3|mp4|x-m4a|aac|ogg|opus|webm|wav|x-wav|wave)|application\/ogg)$/i;
   const AUD_OK = v => { if (typeof v !== "string") return false;
     const m = /^data:([\w.+\/-]+)(?:;[^,;]*)*;base64,/i.exec(v.slice(0, 200));
-    return m ? AUD_MIME.test(m[1]) && v.length <= LIM.media * 1.4 : (audOwn.has(v) || !!httpsUrl(v, REMOTE_AUDIO_HOSTS)); };
+    return m ? AUD_MIME.test(m[1]) && v.length <= LIM.media * 1.4 : (audOwn.has(v) || !!httpsUrl(v, getRemoteAudioHosts())); };
   const audEl = new Audio(); audEl.preload = "none";
   const audBtn = $("eb-audio-btn"), audBar = $("eb-aud"), audPlay = $("eb-aplay"), audSeek = $("eb-aseek"),
         audTime = $("eb-atime"), audSpd = $("eb-aspd"), audErr = $("eb-aerr"), audStat = $("eb-astat");
-  const PLAY_I = audPlay.innerHTML, PAUSE_I = '<svg class="eb-i" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
   const SPEEDS = [1, 1.25, 1.5, 2, 0.75], LOADING = "Loading…";
   let spdI = 0, audLoaded = "", audKeyNow = "", audPos = {}, audBlobs = new Map(), audSeeking = false, audTok = 0, audBusyT = 0, audRestore = null;
   const fmtT = t => { t = isFinite(t) && t > 0 ? Math.floor(t) : 0; return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
@@ -897,7 +996,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   }
   function audPaint() {
     const playing = !audEl.paused && !audEl.ended;
-    audPlay.innerHTML = playing ? PAUSE_I : PLAY_I; audPlay.setAttribute("aria-label", playing ? "Pause" : "Play");
+    audPlay.replaceChildren(iconEl(playing ? "pause" : "play", 16)); audPlay.setAttribute("aria-label", playing ? "Pause" : "Play");
     audBtn.classList.toggle("eb-live", playing);
     audTime.textContent = fmtT(audEl.currentTime) + " / " + fmtT(audEl.duration);
     audSeek.disabled = !(audEl.duration > 0 && isFinite(audEl.duration));              // seeking only once the length is known
@@ -928,7 +1027,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     const tok = ++audTok;                                      // a newer load, a language switch or a stop cancels this one
     audBusy(true);
     try {
-      let u = src.startsWith("data:") || audOwn.has(src) ? src : httpsUrl(src, REMOTE_AUDIO_HOSTS);
+      let u = src.startsWith("data:") || audOwn.has(src) ? src : httpsUrl(src, getRemoteAudioHosts());
       if (!u) throw new UErr("Invalid audio address.");
       if (src.startsWith("data:")) {                           // decode once; concurrent callers share the same promise
         let pr = audBlobs.get(src);
@@ -979,9 +1078,11 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   /* custom language picker: searchable, scrollable list that never gets clipped by the sliding menu */
   const langBtn = $("eb-langbtn"), langCur = $("eb-langcur");
   const pop = document.createElement("div"); pop.className = "eb-langpop"; pop.hidden = true;
-  pop.innerHTML = '<input type="search" class="eb-langq" placeholder="Search language…" aria-label="Search language" autocomplete="off"><ul class="eb-langlist" role="listbox" aria-label="Language"></ul><div class="eb-langnone" hidden>No language found</div>';
+  const popQ = document.createElement("input"); popQ.type = "search"; popQ.className = "eb-langq"; popQ.placeholder = "Search language…"; popQ.setAttribute("aria-label", "Search language"); popQ.autocomplete = "off";
+  const popUl = document.createElement("ul"); popUl.className = "eb-langlist"; popUl.setAttribute("role", "listbox"); popUl.setAttribute("aria-label", "Language");
+  const popNone = document.createElement("div"); popNone.className = "eb-langnone"; popNone.hidden = true; popNone.textContent = "No language found";
+  pop.append(popQ, popUl, popNone);
   R.appendChild(pop);
-  const popQ = pop.querySelector(".eb-langq"), popUl = pop.querySelector(".eb-langlist"), popNone = pop.querySelector(".eb-langnone");
   let shown = [], hiI = -1;
   function syncLangUI() { langBtn.hidden = langSel.hidden; langCur.textContent = langSel.value || ""; }
   function closePop() { if (pop.hidden) return; pop.hidden = true; langBtn.setAttribute("aria-expanded", "false"); }
@@ -1024,26 +1125,20 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     e.stopPropagation();   // keep reader shortcuts (page turn, bookmarks…) out of the picker
     if (e.key === "Escape") { e.preventDefault(); closePop(); langBtn.focus({ preventScroll: true }); }
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (shown.length) { hiI = (hiI + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length; markHi(true); } }
-    else if (e.key === "Home" || e.key === "End") { if (e.target !== popQ) { e.preventDefault(); hiI = e.key === "Home" ? 0 : shown.length - 1; markHi(true); } }
+    else if (e.key === "Home" || e.key === "End") { if (tgt(e) !== popQ) { e.preventDefault(); hiI = e.key === "Home" ? 0 : shown.length - 1; markHi(true); } }
     else if (e.key === "Enter") { e.preventDefault(); if (hiI >= 0 && shown[hiI] !== undefined) choose(shown[hiI]); }
     else if (e.key === "Tab") closePop();
   });
-  const inVid = e => !!(e.target && e.target.closest && e.target.closest(".eb-vid, iframe"));   // video area: never a page turn / popover-close gesture
-  document.addEventListener("pointerdown", e => { if (!pop.hidden && !inVid(e) && !pop.contains(e.target) && !langBtn.contains(e.target)) closePop(); }, true);
-  addEventListener("resize", () => { if (!pop.hidden) placePop(); });
+  const inVid = e => !!(tgt(e) && tgt(e).closest && tgt(e).closest(".eb-vid, iframe"));   // video area: never a page turn / popover-close gesture
+  onDoc("pointerdown", e => { if (!pop.hidden && !inVid(e) && !pop.contains(tgt(e)) && !langBtn.contains(tgt(e))) closePop(); }, true);
+  onWin("resize", () => { if (!pop.hidden) placePop(); });
   hs.addEventListener("scroll", () => { if (!pop.hidden) placePop(); }, { passive: true });
 
 
   const tocBtn = $("eb-toc-btn"), toc = $("eb-toc"), markBtn = $("eb-mark-btn"), ribbon = $("eb-mark");
-  const mGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
   let storeWarned = false;
-  const mSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } };
-  /* ---------- bookmarks + reading-line mark: kept per BOOK and per LANGUAGE ----------
-     localStorage "eb-marks2:<book id>:<pages>" = { v:2, byLang: { "<normLang>": { bm:[{lang,page,ts}], line:{lang,page,para,snip,ts}|null,
-       wm:[{id,lang,page,block,start,end,text,occ,color,note,ts}] } } }   // wm = word / text marks (highlights + optional note)
-     Only the active language's slice is ever loaded into `marks` / `line`, so languages can never bleed into each other.
-     Old data (v1: "eb-marks:..." = [page,...] and "eb-line:...[:Language]") is migrated once, into the book's primary language; the old keys are left untouched. */
-  function normLang(l) { const k = String(l == null ? "" : l).replace(/\s+/g, " ").trim().toLowerCase().slice(0, 40); return k && k !== "__proto__" ? k : "default"; }
+  const mSet = (k, v) => storageSet(k, v);
+  function normLang(l) { const k = String(l == null ? "" : l).replace(/\s+/g, " ").trim().toLowerCase().slice(0, 40); return k && !isForbiddenKey(k) ? k : "default"; }
   function getActiveLang() {   // selected language -> the file's own language -> first language of the book -> "default"
     const m = (book && book.meta) || {}, L = Array.isArray(m.langs) ? m.langs : [];
     return normLang((book && book.lang) || m.curLang || L[0] || m.lang || "");
@@ -1086,14 +1181,16 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     });
     return out;
   }
-  const jget = k => { try { return JSON.parse(mGet(k) || "null"); } catch { return null; } };
+  const jget = (k, legacy) => storageGetJson(k, legacy);
   function loadStore() {
-    const base = String(book.meta.id || book._t0 || book.meta.title || "book").slice(0, 80) + ":" + book.pages.length;
-    markKey = "eb-marks2:" + base; mStore = { byLang: Object.create(null) }; storeWarned = false;
-    const raw = jget(markKey);
-    if (raw && raw.v === 2 && raw.byLang && typeof raw.byLang === "object") {
-      Object.keys(raw.byLang).forEach(k => {
-        if (k === "__proto__") return; const lk = normLang(k), src = raw.byLang[k]; if (!src || typeof src !== "object") return;
+    const rawId = String(book.meta.id || book._t0 || book.meta.title || "book").slice(0, 80);
+    const safeBase = sanitizeStorageKeyPart(rawId, 80) + ":" + book.pages.length;
+    const legacyBase = rawId + ":" + book.pages.length;
+    markKey = "marks2:" + safeBase; mStore = { byLang: Object.create(null) }; storeWarned = false;
+    const raw = jget(markKey, "eb-marks2:" + legacyBase);
+    if (raw && raw.v === 2 && raw.byLang && typeof raw.byLang === "object" && !Array.isArray(raw.byLang)) {
+      Object.keys(raw.byLang).slice(0, LIM.langs).forEach(k => {
+        if (isForbiddenKey(k)) return; const lk = normLang(k), src = raw.byLang[k]; if (!src || typeof src !== "object" || Array.isArray(src)) return;
         const d = mSlice(lk); d.bm = cleanBm([...d.bm, ...(Array.isArray(src.bm) ? src.bm : [])], lk); if (!d.line) d.line = cleanLine(src.line, lk);
         d.wm = cleanWm([...d.wm, ...(Array.isArray(src.wm) ? src.wm : [])], lk);   // stores written before word marks existed simply have no wm
       });
@@ -1109,13 +1206,13 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     }
     // one-time migration of v1 data into the primary language
     const prim = primaryLang(), L = langList(); let moved = false;
-    const old = jget("eb-marks:" + base);
+    const old = jget("marks:" + safeBase, "eb-marks:" + legacyBase);
     if (Array.isArray(old)) { const c = cleanBm(old, prim); if (c.length) { mSlice(prim).bm = c; moved = true; } }
     (L.length ? L : [""]).forEach(n => {
-      const lk = n ? normLang(n) : prim, c = cleanLine(jget("eb-line:" + base + (n ? ":" + n : "")), lk);
+      const lk = n ? normLang(n) : prim, c = cleanLine(jget("line:" + safeBase + (n ? ":" + n : ""), "eb-line:" + legacyBase + (n ? ":" + n : "")), lk);
       if (c && !mSlice(lk).line) { mSlice(lk).line = c; moved = true; }
     });
-    if (L.length) { const c = cleanLine(jget("eb-line:" + base), prim); if (c && !mSlice(prim).line) { mSlice(prim).line = c; moved = true; } }   // line saved before the book had languages
+    if (L.length) { const c = cleanLine(jget("line:" + safeBase, "eb-line:" + legacyBase), prim); if (c && !mSlice(prim).line) { mSlice(prim).line = c; moved = true; } }   // line saved before the book had languages
     if (moved) saveStore();
   }
   function loadMarks() {   // load the book's store once, then take the ACTIVE language's bookmarks
@@ -1151,7 +1248,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
       const t = document.createElement("span"); t.textContent = line.snip || "Line";
       const g = document.createElement("span"); g.className = "eb-pg"; g.textContent = pgLabel(line.page);
       b.append(t, g); b.onclick = () => { setToc(false); goLine(); };
-      const x = document.createElement("button"); x.type = "button"; x.className = "eb-rm"; x.innerHTML = icon("x", 14); x.setAttribute("aria-label", "Remove line mark"); x.onclick = clearLine;
+      const x = document.createElement("button"); x.type = "button"; x.className = "eb-rm"; x.replaceChildren(iconEl("x", 14)); x.setAttribute("aria-label", "Remove line mark"); x.onclick = clearLine;
       row.append(b, x); toc.appendChild(row);
     }
     const items = book.pages.map((p, i) => [p, i]).filter(([p]) => p.chapter);
@@ -1168,10 +1265,10 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     [...marks.keys()].sort((a, b) => a - b).forEach(i => {
       const row = document.createElement("div"); row.className = "eb-row";
       const b = document.createElement("button"); b.type = "button"; b.dataset.mk = i;
-      const t = document.createElement("span"); const ic = document.createElement("span"); ic.innerHTML = icon("bookmark", 14); t.append(ic, document.createTextNode(snippet(book.pages[i]) || pgLabel(i)));
+      const t = document.createElement("span"); const ic = document.createElement("span"); ic.replaceChildren(iconEl("bookmark", 14)); t.append(ic, document.createTextNode(snippet(book.pages[i]) || pgLabel(i)));
       const g = document.createElement("span"); g.className = "eb-pg"; g.textContent = pgLabel(i);
       b.append(t, g); b.onclick = () => { setToc(false); go(i); };
-      const x = document.createElement("button"); x.type = "button"; x.className = "eb-rm"; x.innerHTML = icon("x", 14); x.setAttribute("aria-label", "Remove bookmark");
+      const x = document.createElement("button"); x.type = "button"; x.className = "eb-rm"; x.replaceChildren(iconEl("x", 14)); x.setAttribute("aria-label", "Remove bookmark");
       x.onclick = () => { marks.delete(i); saveMarks(); refreshMark(); buildPanel(); };
       row.append(b, x); toc.appendChild(row);
     });
@@ -1214,7 +1311,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     if (wantLine) { wantLine = false; const t = $("txt"); t.scrollTop += el.getBoundingClientRect().top - t.getBoundingClientRect().top - t.clientHeight / 3; }
   }
   function goLine() { if (!book || !line) return; wantLine = true; if (idx === line.page) paintLine(); else go(line.page); }
-  const selInStory = () => { const s = window.getSelection && window.getSelection(); return !!(s && s.rangeCount && !s.isCollapsed && storyEl.contains(s.anchorNode)); };
+  const selInStory = () => { const s = getSel(); return !!(s && s.rangeCount && !s.isCollapsed && storyEl.contains(s.anchorNode)); };
   function setLine(el) {
     const k = [...storyEl.children].indexOf(el); if (!book || k < 0 || book.pages[idx].info) return;
     ensureMarks();
@@ -1224,7 +1321,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   }
   function clearLine() { line = null; ensureMarks(); if (mStore) { mSlice(mLang).line = null; saveStore(); } paintLine(); refreshLineBtn(); buildPanel(); }
   lineBtn.onclick = () => { if (!book) return; if (lineMode) setMode(false); else if (line) goLine(); else setMode(true); };
-  const paraOf = e => { const p = e.target.closest && e.target.closest("p"); return p && p.parentNode === storyEl ? p : null; };
+  const paraOf = e => { const p = tgt(e).closest && tgt(e).closest("p"); return p && p.parentNode === storyEl ? p : null; };
   storyEl.addEventListener("click", e => { if (!lineMode) return; const p = paraOf(e); if (!p) return; e.preventDefault(); setLine(p); setMode(false); });
   storyEl.addEventListener("dblclick", e => { if (selInStory()) return; const p = paraOf(e); if (p) setLine(p); });   // a double-click that selected a word is a highlight gesture, not a reading-line mark
   let lpT = 0;   // touch: press and hold a paragraph for about a second
@@ -1246,11 +1343,11 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     b.onclick = () => wmColor(c); wmBar.appendChild(b); wmCols[c] = b;
   });
   const wmNote = document.createElement("input"); wmNote.type = "text"; wmNote.maxLength = WM_NOTE; wmNote.placeholder = "Note (optional)"; wmNote.setAttribute("aria-label", "Note"); wmNote.autocomplete = "off";
-  const wmDel = document.createElement("button"); wmDel.type = "button"; wmDel.className = "eb-wmx"; wmDel.innerHTML = icon("x", 14); wmDel.setAttribute("aria-label", "Remove highlight"); wmDel.title = "Remove highlight";
+  const wmDel = document.createElement("button"); wmDel.type = "button"; wmDel.className = "eb-wmx"; wmDel.replaceChildren(iconEl("x", 14)); wmDel.setAttribute("aria-label", "Remove highlight"); wmDel.title = "Remove highlight";
   wmBar.append(wmNote, wmDel); R.appendChild(wmBar);
   let wmRange = null, wmRect = null, wmWant = false, wmDown = false, wmSig = "", wmClosedAt = 0, wmRaf = 0;
   function wmHide() { if (!wmBar.hidden) wmClosedAt = Date.now(); wmBar.hidden = true; wmSel = null; wmEdit = ""; wmRange = null; wmRect = null; wmWant = false; wmSig = ""; }
-  function wmClearSel() { try { const sel = window.getSelection && window.getSelection(); if (sel && sel.rangeCount && storyEl.contains(sel.anchorNode)) sel.removeAllRanges(); } catch {} }
+  function wmClearSel() { try { const sel = getSel(); if (sel && sel.rangeCount && storyEl.contains(sel.anchorNode)) sel.removeAllRanges(); } catch {} }
   function wmFill() {
     const w = wmEdit ? wmList().find(x => x.id === wmEdit) : null;
     wmNote.value = w ? w.note : ""; wmDel.hidden = !w;
@@ -1281,7 +1378,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   function wmReflowSoon() { if (!wmWant || wmRaf) return; wmRaf = requestAnimationFrame(() => { wmRaf = 0; wmReflow(); }); }
   function wmFromSelection() {   // the current text selection as { block, start, end, text, occ, rect } (first block only), or null
     if (!book || !book.pages[idx] || book.pages[idx].info) return null;
-    const sel = window.getSelection && window.getSelection();
+    const sel = getSel();
     if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
     const r = sel.getRangeAt(0);
     if (!storyEl.contains(r.startContainer) || !storyEl.contains(r.endContainer)) return null;
@@ -1308,7 +1405,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
       if (wmList().some(w => w.page === idx && w.block === o.block && o.start < w.end && o.end > w.start)) { hint("That text already has a mark – tap it to change or remove it."); wmHide(); return; }
       if (slice.wm.length >= WM_MAX) { hint("Too many highlights in this language."); wmHide(); return; }
       slice.wm.push({ id: wmId(), lang: mLang, page: idx, block: o.block, start: o.start, end: o.end, text: o.text, occ: o.occ, pocc: o.pocc, color: c, note: wmNote.value.slice(0, WM_NOTE), ts: Date.now() });
-      const sel = window.getSelection && window.getSelection(); if (sel) sel.removeAllRanges();
+      const sel = getSel(); if (sel) sel.removeAllRanges();
     } else return;
     saveStore(); wmHide(); paintWm(); if (!toc.hidden) buildPanel();
   }
@@ -1385,14 +1482,14 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
       t.append(dot, document.createTextNode(w.text.replace(/\s+/g, " ").slice(0, 44) + (w.note ? " — " + w.note : "")));
       const g = document.createElement("span"); g.className = "eb-pg"; g.textContent = pgLabel(w.page);
       b.append(t, g); b.onclick = () => { setToc(false); goWm(w); };
-      const x = document.createElement("button"); x.type = "button"; x.className = "eb-rm"; x.innerHTML = icon("x", 14); x.setAttribute("aria-label", "Remove highlight");
+      const x = document.createElement("button"); x.type = "button"; x.className = "eb-rm"; x.replaceChildren(iconEl("x", 14)); x.setAttribute("aria-label", "Remove highlight");
       x.onclick = () => removeWm(w.id);
       row.append(b, x); toc.appendChild(row);
     });
   }
   const wmCoarse = matchMedia("(pointer:coarse)");
   function wmSync() {   // text selected on the page -> show the colour bar next to it, but only once the selection has SETTLED
-    if (!book || lineMode || (!wmBar.hidden && wmBar.contains(document.activeElement))) return;
+    if (!book || lineMode || (!wmBar.hidden && wmBar.contains(root.activeElement))) return;
     if (wmDown) return;                                    // finger / mouse still down on the text: wait for the release
     const o = wmFromSelection();
     if (o) {
@@ -1401,36 +1498,36 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
       wmSel = o; wmEdit = ""; wmRange = o.range; wmFill(); wmPlace(o.rect);
     } else { wmSig = ""; if (!wmEdit) wmHide(); }
   }
-  document.addEventListener("selectionchange", () => {
+  onDoc("selectionchange", () => {
     clearTimeout(wmT);
-    if (!wmBar.hidden && !wmEdit && !wmBar.contains(document.activeElement)) { const s = window.getSelection && window.getSelection(); if (s && !s.isCollapsed) { wmBar.hidden = true; wmSel = null; wmRange = null; wmWant = false; } }   // handle being dragged: the bar steps aside
+    if (!wmBar.hidden && !wmEdit && !wmBar.contains(root.activeElement)) { const s = getSel(); if (s && !s.isCollapsed) { wmBar.hidden = true; wmSel = null; wmRange = null; wmWant = false; } }   // handle being dragged: the bar steps aside
     wmT = setTimeout(wmSync, 220);
   });
-  document.addEventListener("pointerdown", e => { if (book && storyEl.contains(e.target)) wmDown = true; }, true);
-  ["pointerup", "pointercancel"].forEach(t => document.addEventListener(t, () => { if (!wmDown) return; wmDown = false; clearTimeout(wmT); wmT = setTimeout(wmSync, 60); }, true));
-  window.addEventListener("blur", () => { wmDown = false; });
-  document.addEventListener("pointerdown", e => { if ((wmWant || !wmBar.hidden) && !wmBar.contains(e.target)) wmHide(); }, true);
-  addEventListener("resize", wmReflowSoon); addEventListener("orientationchange", wmReflowSoon);
-  if (window.visualViewport) { window.visualViewport.addEventListener("resize", wmReflowSoon); visualViewport.addEventListener("scroll", wmReflowSoon); }
+  onDoc("pointerdown", e => { if (book && storyEl.contains(tgt(e))) wmDown = true; }, true);
+  ["pointerup", "pointercancel"].forEach(t => onDoc(t, () => { if (!wmDown) return; wmDown = false; clearTimeout(wmT); wmT = setTimeout(wmSync, 60); }, true));
+  onWin("blur", () => { wmDown = false; });
+  onDoc("pointerdown", e => { if ((wmWant || !wmBar.hidden) && !wmBar.contains(tgt(e))) wmHide(); }, true);
+  onWin("resize", wmReflowSoon); onWin("orientationchange", wmReflowSoon);
+  if (window.visualViewport) { window.visualViewport.addEventListener("resize", wmReflowSoon, { signal: sig }); window.visualViewport.addEventListener("scroll", wmReflowSoon, { signal: sig }); }
   $("txt").addEventListener("scroll", wmReflowSoon, { passive: true });
-  document.addEventListener("fullscreenchange", wmReflowSoon); document.addEventListener("webkitfullscreenchange", wmReflowSoon);
+  onDoc("fullscreenchange", wmReflowSoon); onDoc("webkitfullscreenchange", wmReflowSoon);
   // copying book text is blocked like the other deterrents (the note field and the language search stay normal)
-  ["copy", "cut"].forEach(t => document.addEventListener(t, e => { if (book && selInStory()) e.preventDefault(); }));
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && !wmBar.hidden) wmHide(); });
+  ["copy", "cut"].forEach(t => onDoc(t, e => { if (book && selInStory()) e.preventDefault(); }));
+  onDoc("keydown", e => { if (e.key === "Escape" && !wmBar.hidden) wmHide(); });
   storyEl.addEventListener("click", e => {   // tap a mark: change its colour / note, or remove it
     if (lineMode || !book) return;
-    const m = e.target.closest && e.target.closest("mark.eb-wm"); if (!m) return;
-    const s = window.getSelection && window.getSelection(); if (s && !s.isCollapsed) return;
+    const m = tgt(e).closest && tgt(e).closest("mark.eb-wm"); if (!m) return;
+    const s = getSel(); if (s && !s.isCollapsed) return;
     const w = wmList().find(x => x.id === m.dataset.wm); if (!w) return;
     wmSel = null; wmEdit = w.id; wmFill(); wmPlace(m.getBoundingClientRect());
   });
 
   markBtn.onclick = toggleMark;
-  document.addEventListener("pointerdown", e => { if (!toc.hidden && !inVid(e) && !e.target.closest("#eb-toc, #eb-toc-btn")) setToc(false); });
-  document.addEventListener("keydown", e => {
+  onDoc("pointerdown", e => { if (!toc.hidden && !inVid(e) && !tgt(e).closest("#eb-toc, #eb-toc-btn")) setToc(false); });
+  onDoc("keydown", e => {
     if (e.key === "Escape" && !toc.hidden) { setToc(false); tocBtn.focus(); return; }
     if (e.key === "Escape" && lineMode) { setMode(false); return; }
-    if (!book || e.ctrlKey || e.metaKey || e.altKey || ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+    if (!book || e.ctrlKey || e.metaKey || e.altKey || ["INPUT", "SELECT", "TEXTAREA"].includes(tgt(e).tagName)) return;
     if (e.key === "b" || e.key === "B") toggleMark();
     else if (e.key === "m" || e.key === "M") nextMark();
     else if (e.key === "l" || e.key === "L") lineBtn.click();
@@ -1439,8 +1536,8 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   /* ---------- navigation: buttons, keys, swipe ---------- */
   $("prev").onclick = () => go(idx - 1);
   $("next").onclick = () => go(idx + 1);
-  document.addEventListener("keydown", e => {
-    if (!book || ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName) || (e.target.closest && e.target.closest("#eb-toc"))) return;
+  onDoc("keydown", e => {
+    if (!book || ["INPUT", "SELECT", "TEXTAREA"].includes(tgt(e).tagName) || (tgt(e).closest && tgt(e).closest("#eb-toc"))) return;
     if (e.key === "ArrowRight" || e.key === "PageDown") go(idx + 1);
     else if (e.key === "ArrowLeft" || e.key === "PageUp") go(idx - 1);
     else if (e.key === "Home") go(0);
@@ -1450,39 +1547,92 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   const hintEl = $("eb-hint"); let hintT = 0;
   function hintHide() { clearTimeout(hintT); hintEl.classList.remove("on"); hintEl.textContent = ""; }
   function hint(t) { clearTimeout(hintT); hintEl.textContent = t; hintEl.classList.add("on"); hintT = setTimeout(hintHide, 4500); }
-  function hintOnce(key, max, t) { const n = parseInt(lsGet(key), 10) || 0; if (n >= max) return; lsSet(key, String(n + 1)); hint(t); }   // each tip is shown only a couple of times per device
+  function hintOnce(key, max, t, legacy) { const n = parseInt(lsGet(key, legacy), 10) || 0; if (n >= max) return; lsSet(key, String(n + 1)); hint(t); }   // each tip is shown only a couple of times per device
   function setChrome(off) {
-    R.classList.toggle("chrome-off", off); wmReflowSoon();
-    if (off) hintOnce("eb-hint-off", 3, "Menus hidden – tap the top edge or the ⌄ tab to bring them back.");
-    else hintHide();
+    const wantOpen = !off;
+    const curOpen = R.classList.contains("nb-opts-open");
+    const ctrl = $("nb-ctrl-toggle");
+    if (ctrl) {
+      if (wantOpen !== curOpen) ctrl.click();
+    } else {
+      R.classList.toggle("chrome-off", off);
+    }
+    hintHide();
+    wmReflowSoon();
   }
   $("eb-chrome-tab").onclick = () => setChrome(false);
-  let sx = 0, sy = 0, st = 0;
+  let sx = 0, sy = 0, st = 0, swipePid = null, swipeLock = "";
+  let tsx = 0, tsy = 0, tst = 0, tLock = "";
   const stage = $("stage");
   const touchUI = matchMedia("(max-width:1100px), (pointer:coarse)");
+  const isNavSkip = el => !!(el && el.closest && el.closest("a, button, input, select, textarea, iframe, .eb-vid, .eb-toc, .eb-langpop, .eb-wmbar, .custom-toolbar, mark.eb-wm"));
+
+  // Mouse / pen drag & click-edge handling (touch is handled cleanly by touch* events below
+  // so Firefox Android & Firefox DevTools touch simulation never drop pointerId === 0 or cancel swipes)
+  stage.addEventListener("pointerdown", e => {
+    if (e.pointerType === "touch") return;
+    if (!book || e.button > 0 || inVid(e) || isNavSkip(tgt(e))) { swipePid = null; return; }
+    swipePid = e.pointerId; sx = e.clientX; sy = e.clientY; st = Date.now(); swipeLock = "";
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+  });
+  stage.addEventListener("pointermove", e => {
+    if (swipePid === null || e.pointerId !== swipePid || turning) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (!swipeLock && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) swipeLock = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
+    if (swipeLock === "x" && Math.abs(dx) > 20) stagePeek(dx < 0 ? 1 : -1);
+    else if (swipeLock !== "x") stagePeek(0);
+  });
+  stage.addEventListener("pointerup", e => {
+    if (swipePid === null || e.pointerId !== swipePid) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy, quick = Date.now() - st < 500, lock = swipeLock;
+    swipePid = null; swipeLock = ""; stagePeek(0);
+    try { stage.releasePointerCapture(e.pointerId); } catch {}
+    if (!book || R.classList.contains("eb-pick") || Date.now() - wmClosedAt < 500) return;
+    if (isNavSkip(tgt(e))) return;
+    if (lock === "x" && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) { go(idx + (dx < 0 ? 1 : -1)); return; }
+    if (quick && Math.abs(dx) < 14 && Math.abs(dy) < 14 && (e.pointerType === "pen" || touchUI.matches)) {
+      const r = stage.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = e.clientY - r.top, off = !R.classList.contains("nb-opts-open");
+      if (off && y < 56) setChrome(false);
+      else if (x < 0.28) go(idx - 1); else if (x > 0.72) go(idx + 1); else setChrome(!off);
+    }
+  });
+  stage.addEventListener("pointercancel", e => { if (swipePid !== null && e.pointerId === swipePid) { swipePid = null; swipeLock = ""; stagePeek(0); } });
+
+  // Dedicated touch swipe & edge-tap handling (works identically on Firefox, Chrome, Safari, Android, iOS)
   stage.addEventListener("touchstart", e => {
-    if (e.touches.length !== 1 || inVid(e)) { st = 0; return; }
-    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+    if (!book || e.touches.length !== 1 || inVid(e) || isNavSkip(tgt(e))) { tst = 0; return; }
+    tsx = e.touches[0].clientX; tsy = e.touches[0].clientY; tst = Date.now(); tLock = "";
+  }, { passive: true });
+  stage.addEventListener("touchmove", e => {
+    if (!tst || e.touches.length !== 1 || turning) return;
+    const dx = e.touches[0].clientX - tsx, dy = e.touches[0].clientY - tsy;
+    if (!tLock && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) tLock = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
+    if (tLock === "x" && Math.abs(dx) > 20) stagePeek(dx < 0 ? 1 : -1);
+    else if (tLock !== "x") stagePeek(0);
   }, { passive: true });
   stage.addEventListener("touchend", e => {
-    if (!st || !book) return;
-    if ((e.target.closest && e.target.closest("a, button, iframe, .eb-vid, mark.eb-wm")) || R.classList.contains("eb-pick") || Date.now() - wmClosedAt < 500) { st = 0; return; }   // taps on links / video / chapter list are not page-turn taps
-    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy, quick = Date.now() - st < 400;
-    st = 0;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) { go(idx + (dx < 0 ? 1 : -1)); return; }
-    // tap: left edge = previous, right edge = next, middle = show/hide the toolbars
-    if (quick && Math.abs(dx) < 10 && Math.abs(dy) < 10 && touchUI.matches) {
-      const r = stage.getBoundingClientRect(), x = (t.clientX - r.left) / r.width, y = t.clientY - r.top, off = R.classList.contains("chrome-off");
-      if (off && y < 56) setChrome(false);                      // menus hidden: the top strip always brings them back and never turns a page
-      else if (x < 0.25) go(idx - 1); else if (x > 0.75) go(idx + 1); else setChrome(!off);
+    if (!tst || !book) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - tsx, dy = t.clientY - tsy, quick = Date.now() - tst < 500, lock = tLock;
+    tst = 0; tLock = ""; stagePeek(0);
+    if (isNavSkip(tgt(e)) || R.classList.contains("eb-pick") || Date.now() - wmClosedAt < 500) return;
+    if ((lock === "x" || Math.abs(dx) > 48) && Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      go(idx + (dx < 0 ? 1 : -1));
+      return;
+    }
+    if (quick && Math.abs(dx) < 14 && Math.abs(dy) < 14) {
+      const r = stage.getBoundingClientRect(), x = (t.clientX - r.left) / r.width, y = t.clientY - r.top, off = !R.classList.contains("nb-opts-open");
+      if (off && y < 56) setChrome(false);
+      else if (x < 0.28) go(idx - 1); else if (x > 0.72) go(idx + 1); else setChrome(!off);
     }
   }, { passive: true });
+  stage.addEventListener("touchcancel", () => { tst = 0; tLock = ""; stagePeek(0); }, { passive: true });
 
   function setTools(on) { R.classList.toggle("tools-open", on); $("toolsBtn").setAttribute("aria-expanded", String(on)); }
   $("toolsBtn").onclick = () => setTools(!R.classList.contains("tools-open"));
   // tapping/clicking anywhere outside the dropdown closes it
-  document.addEventListener("pointerdown", e => {
-    if (R.classList.contains("tools-open") && !inVid(e) && !e.target.closest("#toolbar, #toolsBtn")) setTools(false);
+  onDoc("pointerdown", e => {
+    if (R.classList.contains("tools-open") && !inVid(e) && !tgt(e).closest("#toolbar, #toolsBtn")) setTools(false);
   });
 
   // full screen
@@ -1497,34 +1647,33 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   };
   const fsSync = () => {
     const on = !!fsEl();
-    fsBtn.innerHTML = icon(on ? "fsx" : "fs");
+    fsBtn.replaceChildren(iconEl(on ? "fsx" : "fs"));
     fsBtn.setAttribute("aria-label", on ? "Exit full screen" : "Full screen");
     fsBtn.title = on ? "Exit full screen" : "Full screen";
   };
-  document.addEventListener("fullscreenchange", fsSync);
-  document.addEventListener("webkitfullscreenchange", fsSync);
+  onDoc("fullscreenchange", fsSync);
+  onDoc("webkitfullscreenchange", fsSync);
 
   // Casual deterrents (active only while a book is open; they do not stop a determined copier)
-  document.addEventListener("contextmenu", e => { if (book && (R.contains(e.target) || e.composedPath?.().includes(R))) e.preventDefault(); });
-  document.addEventListener("dragstart", e => { if (book && (R.contains(e.target) || e.composedPath?.().includes(R))) e.preventDefault(); });
-  document.addEventListener("keydown", e => {
+  onDoc("contextmenu", e => { if (book && (R.contains(tgt(e)) || e.composedPath?.().includes(R))) e.preventDefault(); });
+  onDoc("dragstart", e => { if (book && (R.contains(tgt(e)) || e.composedPath?.().includes(R))) e.preventDefault(); });
+  onDoc("keydown", e => {
     if (book && (e.ctrlKey || e.metaKey) && ["s", "p", "u"].includes(e.key.toLowerCase())) e.preventDefault();
   });
-  window.addEventListener("pagehide", release);
+  onWin("pagehide", release);
 
-  /* ---------- reader options (all remembered between visits) ---------- */
-  const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
-  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+  /* ---------- reader options (all remembered between visits, namespaced & validated) ---------- */
+  const lsGet = (k, legacy) => storageGet(k, legacy);
+  const lsSet = (k, v) => storageSet(k, v);
 
   // text size
   const FS_MIN = 0.8, FS_MAX = 2, FS_STEP = 0.1;
-  let fs = 1;
-  { const v = parseFloat(lsGet("eb-fs")); if (v >= FS_MIN && v <= FS_MAX) fs = v; }
+  let fs = readValidatedFontSize(FS_MIN, FS_MAX, 1);
   function setFs(v) {
     fs = Math.round(Math.max(FS_MIN, Math.min(FS_MAX, v)) * 10) / 10;
     R.style.setProperty("--fs", fs);
     $("smaller").disabled = fs <= FS_MIN; $("bigger").disabled = fs >= FS_MAX;
-    lsSet("eb-fs", fs);
+    lsSet("fs", fs);
     restyle();
   }
   $("smaller").onclick = () => setFs(fs - FS_STEP);
@@ -1532,28 +1681,28 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
   setFs(fs);
 
   // bold (default on)
-  let bold = lsGet("eb-bold") !== "0";
+  let bold = readValidatedBool("bold", "eb-bold", true);
   function setBold(v) {
     bold = v;
     R.dataset.bold = v ? "1" : "0";
     $("boldBtn").setAttribute("aria-pressed", v ? "true" : "false");
-    lsSet("eb-bold", v ? "1" : "0");
+    lsSet("bold", v ? "1" : "0");
     restyle();
   }
   $("boldBtn").onclick = () => setBold(!bold);
   setBold(bold);
 
   // theme
-  const savedTheme = lsGet("eb-theme");
+  const savedTheme = readValidatedTheme();
   themeRoot.dataset.theme = savedTheme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   $("themeToggle").onclick = () => {
     themeRoot.dataset.theme = themeRoot.dataset.theme === "dark" ? "light" : "dark";
-    lsSet("eb-theme", themeRoot.dataset.theme);
+    lsSet("theme", themeRoot.dataset.theme);
     restyle();
   };
 
   // alignment / font / italic / colours
-  try { const s = JSON.parse(lsGet("eb-ov") || "{}"); ov = { align: ["left","center","right","justify"].includes(s.align) ? s.align : "", font: ["serif","sans"].includes(s.font) ? s.font : "", italic: !!s.italic, color: hex(s.color), bg: hex(s.bg) }; } catch {}
+  ov = readValidatedOverrides();
   const TONES = { eye: { bg: "#f4ecd8", color: "#5b4636" }, read: { bg: "#e5e7eb", color: "#1f2937" } };
   $("toneSeg").querySelectorAll("button").forEach(b => b.onclick = () => {
     const t = TONES[b.dataset.tone], on = ov.bg && ov.bg.toLowerCase() === t.bg;
@@ -1569,23 +1718,75 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     themeRoot.dataset.tone = Object.keys(TONES).find(k => ov.bg && ov.bg.toLowerCase() === TONES[k].bg) || "";
     $("toneSeg").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(!!ov.bg && ov.bg.toLowerCase() === TONES[x.dataset.tone].bg)));
   }
-  function changed() { lsSet("eb-ov", JSON.stringify(ov)); restyle(); }
+  function changed() { lsSet("ov", JSON.stringify(ov)); restyle(); }
   for (const [id, key] of [["alignSeg", "align"], ["fontSeg", "font"]])
     $(id).querySelectorAll("button").forEach(b => b.onclick = () => { ov[key] = b.dataset.v === "auto" ? "" : b.dataset.v; syncUI(); changed(); });
   $("italicBtn").onclick = () => { ov.italic = !ov.italic; syncUI(); changed(); };
-  $("textColorPicker").oninput = e => { ov.color = e.target.value; changed(); };
-  $("bgColorPicker").oninput = e => { ov.bg = e.target.value; changed(); };
+  $("textColorPicker").oninput = e => { ov.color = tgt(e).value; changed(); };
+  $("bgColorPicker").oninput = e => { ov.bg = tgt(e).value; changed(); };
   $("resetStyle").onclick = () => { ov = { ...OV0 }; syncUI(); changed(); };
   syncUI();
   const flipBtn = $("flipBtn");
   const syncFlip = () => flipBtn.setAttribute("aria-pressed", String(flipPref));
-  flipBtn.onclick = () => { flipPref = !flipPref; lsSet("eb-flip", flipPref ? "1" : "0"); syncFlip(); };
+  flipBtn.onclick = () => { flipPref = !flipPref; lsSet("flip", flipPref ? "1" : "0"); syncFlip(); };
   syncFlip();
 
+  // Natural paper page-turn sound (default on, toggleable in Text options)
+  let pageSoundPref = readValidatedBool("pageSound", "eb-page-sound", true);
+  if (flipBtn && flipBtn.parentNode && !$("pageSoundBtn")) {
+    const soundBtn = document.createElement("button");
+    soundBtn.type = "button";
+    soundBtn.id = "pageSoundBtn";
+    soundBtn.textContent = "Page sound";
+    soundBtn.setAttribute("aria-label", "Page turn sound");
+    flipBtn.insertAdjacentElement("afterend", soundBtn);
+    const syncSound = () => soundBtn.setAttribute("aria-pressed", String(pageSoundPref));
+    soundBtn.onclick = () => {
+      pageSoundPref = !pageSoundPref;
+      lsSet("pageSound", pageSoundPref ? "1" : "0");
+      syncSound();
+      if (pageSoundPref) playPageTurnSound(true);
+    };
+    syncSound();
+  }
+
+  // Optional strictly validated postMessage bridge (inert unless cfg.allowedOrigins is explicitly populated)
+  const msgBridge = createMessageBridge({
+    allowedOrigins: cfg.allowedOrigins,
+    trustedSource: cfg.trustedMessageSource,
+    onAction(data) {
+      if (data.action === "nextPage") go(idx + 1);
+      else if (data.action === "prevPage") go(idx - 1);
+      else if (data.action === "goToPage") go(data.page);
+      else if (data.action === "close") close(true);
+      else if (data.action === "setTheme") {
+        themeRoot.dataset.theme = data.theme;
+        lsSet("theme", data.theme);
+        restyle();
+      }
+    }
+  });
+
+  function destroy() {
+    try { close(true); } catch {}
+    clearTimeout(flipTimer); clearTimeout(lpT); clearTimeout(wmT); clearTimeout(hintT); clearTimeout(audBusyT);
+    if (wmRaf) { cancelAnimationFrame(wmRaf); wmRaf = 0; }
+    ac.abort();
+    observers.forEach(o => { try { o.disconnect(); } catch {} });
+    observers.length = 0;
+    msgBridge.destroy();
+  }
+
   async function loadProtected(url, opts = {}) {
-    const bytes = await fetchBook(url);
-    const plain = await decryptProtectedBook(bytes, opts.key);
-    await open(plain.buffer);
+    let bytes = await fetchBook(url);
+    let plain = await decryptProtectedBook(bytes, opts.key);
+    bytes = null;
+    try {
+      await open(plain.buffer);
+    } finally {
+      try { plain.fill(0); } catch {}
+      plain = null;
+    }
     if (opts.watermark) setWatermark(String(opts.watermark).slice(0, 60));
   }
 
@@ -1600,6 +1801,7 @@ const hostOk = (u, list) => !list.length || list.some(h => { h = String(h).toLow
     loadBookFromFile,
     loadProtected,
     close,
+    destroy,
     queueFile: fromFile,
     setAllowFilePicker,
     get book() { return book; },

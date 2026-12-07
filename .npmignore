@@ -1,0 +1,14 @@
+legacy/
+vendor/
+src/generated/
+security-tests/
+tests/
+demo/
+docs/
+tools/
+.github/
+playwright.config.mjs
+vite.config.js
+vite.log
+test-results/
+playwright-report/

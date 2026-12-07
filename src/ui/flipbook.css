@@ -1,0 +1,301 @@
+/* Realistic flipbook visuals — hand-written, loaded after base + glass. */
+
+/* Natural reading-distance 3D perspective: gives authentic page lift & depth
+   without exaggerating scale or clipping the turning edge. */
+:host {
+  --stage-pad: 12px;
+}
+
+@media (max-width: 1100px), (pointer: coarse) {
+  :host {
+    --stage-pad: 8px;
+  }
+}
+
+#stage {
+  padding: var(--stage-pad);
+  perspective: 4200px;
+  perspective-origin: 50% 50%;
+  transform-style: preserve-3d;
+}
+
+@media (max-width: 768px) {
+  #stage {
+    perspective: 2400px;
+  }
+}
+
+/* Match flip layers pixel-for-pixel to the live .book inside #stage padding
+   so starting/finishing a page turn never jumps in size or scale.
+   Note: .leaf is a cloned .book, so use .book.leaf to beat .book { position: relative }. */
+.book.leaf,
+.leaf,
+.under-shadow,
+.under-page {
+  position: absolute;
+  inset: var(--stage-pad);
+  border-radius: 16px;
+  pointer-events: none;
+  flex: none;
+}
+.under-page {
+  z-index: 4;
+  overflow: hidden;
+  background-color: var(--panel, #fff);
+}
+.under-page > .book {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.under-shadow {
+  z-index: 5;
+}
+
+.sp,
+.dleaf {
+  top: var(--stage-pad);
+  bottom: var(--stage-pad);
+  width: calc(50% - var(--stage-pad));
+}
+
+.sp.L,
+.dleaf.bwd {
+  left: var(--stage-pad);
+}
+
+.sp.R {
+  right: var(--stage-pad);
+}
+
+.dleaf.fwd {
+  left: 50%;
+}
+
+.sp.L,
+.dleaf.bwd .face:not(.back),
+.dleaf.fwd .face.back {
+  border-radius: 16px 0 0 16px;
+}
+
+.sp.R,
+.dleaf.fwd .face:not(.back),
+.dleaf.bwd .face.back {
+  border-radius: 0 16px 16px 0;
+}
+
+/* Paper sheet look */
+.book {
+  position: relative;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.06), transparent 18px),
+    linear-gradient(270deg, rgba(0, 0, 0, 0.05), transparent 18px),
+    var(--glass-bg-strong, var(--panel, #fff));
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.28),
+    0 2px 0 rgba(255, 255, 255, 0.08) inset,
+    0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+:host([data-theme="dark"]) .book {
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+/* ---------- Realistic centre spine (desktop two-page) ---------- */
+#reader-container.wide #stage::after {
+  content: "";
+  position: absolute;
+  top: var(--stage-pad);
+  bottom: var(--stage-pad);
+  left: calc(50% - 18px);
+  width: 36px;
+  z-index: 4;
+  pointer-events: none;
+  background:
+    linear-gradient(to right,
+      transparent 0%,
+      rgba(0, 0, 0, 0.08) 18%,
+      rgba(0, 0, 0, 0.28) 46%,
+      rgba(0, 0, 0, 0.42) 50%,
+      rgba(0, 0, 0, 0.28) 54%,
+      rgba(0, 0, 0, 0.08) 82%,
+      transparent 100%);
+}
+
+#reader-container.wide #stage::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--stage-pad) + 2%);
+  bottom: calc(var(--stage-pad) + 2%);
+  left: calc(50% - 2px);
+  width: 4px;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: 2px;
+  background: linear-gradient(180deg,
+    rgba(0, 0, 0, 0.05),
+    rgba(0, 0, 0, 0.35) 20%,
+    rgba(0, 0, 0, 0.45) 50%,
+    rgba(0, 0, 0, 0.35) 80%,
+    rgba(0, 0, 0, 0.05));
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.25);
+}
+
+#reader-container.wide .book {
+  border-radius: 4px 10px 10px 4px;
+}
+
+#reader-container.wide .txt {
+  border-left-color: transparent;
+  box-shadow: inset 14px 0 18px -14px rgba(0, 0, 0, 0.18);
+}
+
+#reader-container.wide .art {
+  box-shadow: inset -14px 0 18px -14px rgba(0, 0, 0, 0.16);
+}
+
+/* Soft paper edge thickness */
+.book::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  right: -3px;
+  width: 3px;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 0 2px 2px 0;
+  background: linear-gradient(180deg, #f2f2f2, #cfcfcf 40%, #bdbdbd 70%, #d8d8d8);
+  box-shadow: 1px 0 0 rgba(0, 0, 0, 0.15);
+  opacity: 0.85;
+}
+:host([data-theme="dark"]) .book::before {
+  background: linear-gradient(180deg, #3a3a3a, #222 50%, #2c2c2c);
+}
+
+/* ---------- Single-page leaf (mobile / narrow) ---------- */
+.leaf {
+  background: var(--panel, #fff);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.22);
+  transform-style: preserve-3d;
+}
+.leaf::after {
+  background:
+    linear-gradient(to right, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.08) 18%, transparent 42%),
+    linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.12) 50%, transparent 60%);
+}
+.leaf.back::after {
+  background:
+    linear-gradient(to left, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.08) 18%, transparent 42%),
+    linear-gradient(245deg, transparent 40%, rgba(255, 255, 255, 0.1) 50%, transparent 60%);
+}
+.under-shadow {
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.45), transparent 70%);
+}
+
+/* ---------- Desktop half-page leaf ---------- */
+.dleaf {
+  transform-style: preserve-3d;
+  /* no filter / box-shadow here — they flatten 3D and leak the mirrored back face */
+}
+.dleaf, .leaf { will-change: transform; contain: layout style; }
+.sp, .face { contain: paint; }
+.dleaf.fwd { transform-origin: left center; }
+.dleaf.bwd { transform-origin: right center; }
+
+.face {
+  background: var(--panel, #fff);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  /* front must have an explicit rotate so backface-visibility works */
+  transform: rotateY(0deg) translateZ(1px);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.face.back {
+  /* pre-flipped so when the leaf hits 180° the text is upright, not mirrored */
+  transform: rotateY(180deg) translateZ(1px);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.face .shade {
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.12) 35%, transparent 70%),
+    linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.08));
+}
+.dleaf.bwd .face .shade {
+  background:
+    linear-gradient(270deg, rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.12) 35%, transparent 70%),
+    linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.08));
+}
+
+/* Curl highlight on the turning edge */
+.face::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0.55;
+}
+.dleaf.fwd .face:not(.back)::after {
+  left: 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.28), transparent);
+}
+.dleaf.fwd .face.back::after {
+  right: 0;
+  background: linear-gradient(270deg, rgba(0, 0, 0, 0.28), transparent);
+}
+.dleaf.bwd .face:not(.back)::after {
+  right: 0;
+  background: linear-gradient(270deg, rgba(0, 0, 0, 0.28), transparent);
+}
+.dleaf.bwd .face.back::after {
+  left: 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.28), transparent);
+}
+
+.sp {
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.08);
+}
+
+/* Soft drag hint only — no transform on .book (that caused duplicate / shift) */
+#stage.nb-peek-fwd::after,
+#stage.nb-peek-bwd::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28%;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0.35;
+}
+#stage.nb-peek-fwd::after {
+  right: 0;
+  background: linear-gradient(270deg, rgba(0, 0, 0, 0.28), transparent);
+}
+#stage.nb-peek-bwd::after {
+  left: 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.28), transparent);
+}
+
+/* Keep flip layers opaque so pages cannot bleed through each other */
+.sp, .dleaf, .face, .leaf {
+  background-color: var(--panel, #fff);
+}
+.sp { z-index: 2; overflow: hidden; }
+.dleaf { z-index: 6; }
+.leaf { z-index: 6; }
+
+/* Do NOT set backface-visibility on nested .txt/.book — it breaks face hiding and shows mirrored text */
+
+@media (prefers-reduced-motion: reduce) {
+  #stage.nb-peek-fwd .book,
+  #stage.nb-peek-bwd .book { transition: none; transform: none; }
+}

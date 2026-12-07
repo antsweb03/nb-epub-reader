@@ -1,0 +1,551 @@
+/* Reading-view polish — hand-written, loaded last. CSS only, no behaviour changes. */
+
+:host {
+  --nb-radius-sm: 10px;
+  --nb-radius-md: 14px;
+  --nb-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --nb-page-ink: #1b1b1f;
+  --nb-page-ink-dark: #ece7e4;
+}
+
+/* ---------- Page text: easier to read ---------- */
+.txt {
+  padding: clamp(18px, 3vw, 32px) clamp(18px, 4vw, 40px);
+}
+.txt .in {
+  color: var(--nb-page-ink);
+  text-wrap: pretty;
+  -webkit-font-smoothing: antialiased;
+}
+:host([data-theme="dark"]) .txt .in {
+  color: var(--nb-page-ink-dark);
+}
+.txt p {
+  margin: 0 0 1em;
+}
+/* comfortable line length on wide single pages */
+#reader-container:not(.wide) .txt .in {
+  max-width: 62ch;
+}
+.txt .in ::selection {
+  background: rgba(225, 29, 72, 0.25);
+}
+
+/* ---------- Page sheet: calmer, more like paper ---------- */
+.book {
+  border-radius: 16px;
+}
+.art img {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+/* ---------- Top bar: quiet, so the book is the focus ---------- */
+.reader-header {
+  padding: 6px 14px;
+}
+.reader-header h2 {
+  font-weight: 600;
+  opacity: 0.85;
+}
+#ind {
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--glass-press);
+  color: var(--glass-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Bottom bar: clear primary actions ---------- */
+.reader-nav button {
+  transition: transform 0.18s var(--nb-ease), background 0.18s var(--nb-ease),
+    border-color 0.18s var(--nb-ease), box-shadow 0.18s var(--nb-ease), opacity 0.18s;
+}
+.reader-nav button:active:not(:disabled),
+.reader-header button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+#reader-container .reader-nav > #prev,
+#reader-container .reader-nav > #next {
+  min-width: 52px;
+  min-height: 52px;
+  font-size: 1rem;
+  border-radius: 50%;
+}
+#reader-container .reader-nav > #prev:disabled,
+#reader-container .reader-nav > #next:disabled {
+  background: var(--glass-bg-strong);
+  color: var(--glass-ink-soft);
+  border-color: var(--glass-border);
+  box-shadow: none;
+  opacity: 0.45;
+}
+
+/* ---------- Focus: always visible for keyboard users ---------- */
+.reader-header button:focus-visible,
+.reader-nav button:focus-visible,
+.custom-toolbar button:focus-visible,
+#stage:focus-visible {
+  outline: 3px solid var(--glass-accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Panels: smooth entrance ---------- */
+@keyframes nb-pop {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+#reader-container.tools-open .custom-toolbar,
+#reader-container .eb-toc:not([hidden]),
+.eb-langpop:not([hidden]),
+#reader-container .eb-wmbar:not([hidden]) {
+  animation: nb-pop 0.18s var(--nb-ease);
+}
+
+/* contents list: clearer current chapter + rows */
+#reader-container .eb-toc button {
+  padding: 11px 12px;
+}
+#reader-container .eb-toc .eb-pg {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Open screen ---------- */
+.open-card {
+  max-width: 560px;
+}
+.open-title {
+  font-size: clamp(1.5rem, 4vw, 2rem);
+}
+.btn-read:focus-visible,
+.btn-drop-alt:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+#msg {
+  padding: 0 12px;
+}
+
+/* ---------- Small screens ---------- */
+@media (max-width: 480px) {
+  .txt {
+    padding: 16px 18px;
+  }
+  #reader-container .reader-nav > #prev,
+  #reader-container .reader-nav > #next {
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
+  }
+}
+
+/* ---------- Bottom-center show/hide controller handle ---------- */
+:host(.reading) #reader-container #eb-chrome-tab {
+  display: none !important;
+}
+
+:host(.reading) #reader-container .reader-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  opacity: 0;
+  transform: translateY(-16px);
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 0.22s var(--nb-ease), transform 0.22s var(--nb-ease), visibility 0.22s;
+}
+
+:host(.reading) #reader-container .reader-header {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: fit-content;
+  max-width: calc(100% - 28px);
+  margin: calc(10px + env(safe-area-inset-top, 0px)) auto 0;
+  padding: 6px 14px 6px 18px;
+  border-radius: 999px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), inset 0 1px 0 var(--glass-edge);
+}
+
+:host(.reading) #reader-container .reader-header h2 {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+:host(.reading) #reader-container .reader-header #fsBtn {
+  display: none;
+}
+
+:host(.reading) #reader-container .eb-aud {
+  width: min(560px, calc(100% - 28px));
+  margin: 8px auto 0;
+  border-radius: 999px;
+}
+
+:host(.reading) #reader-container .reader-nav {
+  position: absolute;
+  left: 50%;
+  right: auto;
+  bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  width: fit-content;
+  max-width: calc(100% - 28px);
+  margin: 0 0 6px;
+  justify-content: center;
+  opacity: 0;
+  transform: translate(-50%, 16px);
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 0.22s var(--nb-ease), transform 0.22s var(--nb-ease), visibility 0.22s;
+}
+
+:host(.reading) #reader-container.nb-opts-open .reader-top {
+  display: flex;
+  opacity: 1;
+  transform: none;
+  pointer-events: none;
+  visibility: visible;
+}
+
+:host(.reading) #reader-container.nb-opts-open .reader-header,
+:host(.reading) #reader-container.nb-opts-open .eb-aud,
+:host(.reading) #reader-container.nb-opts-open .nb-tts-bar {
+  pointer-events: auto;
+}
+
+:host(.reading) #reader-container.nb-opts-open .reader-nav {
+  display: flex;
+  opacity: 1;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  visibility: visible;
+}
+
+:host(.reading) #reader-container .reader-nav .eb-hwrap {
+  flex: 0 1 auto;
+  width: fit-content;
+  max-width: 100%;
+}
+
+:host(.reading) #reader-container .reader-nav .eb-hs {
+  flex: 0 1 auto;
+  padding: 3px 2px;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  cursor: grab;
+}
+
+:host(.reading) #reader-container .reader-nav .eb-hs.nb-dragging {
+  cursor: grabbing;
+  scroll-behavior: auto;
+}
+
+:host(.reading) #reader-container .reader-nav .eb-hs > * {
+  touch-action: pan-x;
+}
+
+:host(.reading) #reader-container .reader-nav .eb-hs button:hover:not(:disabled) {
+  transform: none;
+}
+
+:host(.reading) #reader-container .reader-nav .eb-hs::before,
+:host(.reading) #reader-container .reader-nav .eb-hs::after {
+  display: none;
+}
+
+:host(.reading) #reader-container .reader-nav .custom-toolbar {
+  bottom: calc(100% + 10px);
+  z-index: 50;
+}
+
+:host(.reading) #reader-container.nb-opts-open .txt {
+  padding-bottom: 108px;
+}
+
+:host(.reading) #reader-container #eb-hint {
+  bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+}
+
+:host(.reading) #reader-container.tools-open #eb-hint {
+  opacity: 0 !important;
+}
+
+:host(.reading) #reader-container .eb-toc {
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  margin: 0 auto;
+  width: min(420px, calc(100% - 28px));
+  max-height: min(58vh, 440px);
+  padding: 10px;
+  box-sizing: border-box;
+  z-index: 45;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36);
+}
+
+:host(.reading) #reader-container .eb-toc h3 {
+  margin: 4px 0 4px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--glass-ink-soft);
+}
+
+:host(.reading) #reader-container .eb-toc h3:not(:first-child) {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--glass-border);
+}
+
+:host(.reading) #reader-container .eb-toc button {
+  align-items: center;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 0.92rem;
+}
+
+:host(.reading) #reader-container .eb-toc .eb-row {
+  align-items: center;
+  gap: 6px;
+}
+
+:host(.reading) #reader-container .eb-toc .eb-rm {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+}
+
+#reader-container #nb-ctrl-toggle {
+  position: absolute;
+  left: 50%;
+  bottom: env(safe-area-inset-bottom, 0px);
+  transform: translateX(-50%);
+  z-index: 42;
+  width: 68px;
+  height: 24px;
+  min-width: 68px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 14px 14px 0 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--glass-ink);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  border-bottom: 0;
+  box-shadow: none;
+  opacity: 0.55;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.2s var(--nb-ease), height 0.2s var(--nb-ease),
+    background 0.2s var(--nb-ease), border-color 0.2s var(--nb-ease);
+}
+
+#reader-container #nb-ctrl-toggle::after {
+  content: "";
+  position: absolute;
+  inset: -10px -14px 0;
+}
+
+#reader-container #nb-ctrl-toggle:hover,
+#reader-container #nb-ctrl-toggle:focus-visible {
+  opacity: 1;
+  height: 28px;
+  border-color: var(--glass-accent);
+  box-shadow: none;
+}
+
+#reader-container #nb-ctrl-toggle:focus-visible {
+  outline: 3px solid var(--glass-accent);
+  outline-offset: 2px;
+}
+
+#reader-container.nb-opts-open #nb-ctrl-toggle {
+  opacity: 0.92;
+  background: linear-gradient(135deg, var(--glass-accent), var(--glass-accent-2));
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.45);
+  box-shadow: none;
+}
+
+/* ---------- Text-to-Speech compact pill bar ---------- */
+#reader-container .nb-tts-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: calc(100% - 28px);
+  margin: 8px auto 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--glass-bg-strong);
+  color: var(--glass-ink);
+  border: 1px solid var(--glass-border);
+  font-size: 0.85rem;
+}
+
+#reader-container .nb-tts-bar[hidden] {
+  display: none;
+}
+
+#reader-container .nb-tts-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: transparent;
+  color: var(--glass-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#reader-container .nb-tts-bar button:hover {
+  border-color: var(--glass-accent);
+  background: rgba(225, 29, 72, 0.08);
+}
+
+#reader-container .nb-tts-bar .nb-tts-voice {
+  max-width: 210px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  color: var(--glass-ink);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+#reader-container .nb-tts-bar .nb-tts-stat {
+  color: var(--glass-ink-soft);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+#reader-container .nb-tts-bar .nb-tts-stat[hidden] {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  :host(.reading) #reader-container .reader-header {
+    padding: 4px 12px;
+    gap: 8px;
+    margin-top: calc(6px + env(safe-area-inset-top, 0px));
+    max-width: calc(100% - 20px);
+  }
+  :host(.reading) #reader-container .reader-header h2 {
+    font-size: 0.85rem;
+  }
+  :host(.reading) #reader-container #ind {
+    font-size: 0.78rem;
+    padding: 2px 9px;
+  }
+  :host(.reading) #reader-container:not(.wide).nb-opts-open .art .eb-vid,
+  :host(.reading) #reader-container:not(.wide).nb-opts-open .art img {
+    top: 44px;
+    height: calc(100% - 56px);
+  }
+  :host(.reading) #reader-container .reader-nav {
+    bottom: calc(26px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100% - 16px);
+    gap: 6px;
+    margin: 0 0 4px;
+  }
+  #reader-container .reader-nav > #prev,
+  #reader-container .reader-nav > #next {
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+    min-height: 42px;
+  }
+  #reader-container .reader-nav .eb-hwrap {
+    padding: 4px 8px;
+    min-height: 44px;
+  }
+  #reader-container .reader-nav .eb-hs {
+    gap: 6px;
+    padding: 2px;
+  }
+  #reader-container .reader-nav .eb-hs > button {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+    font-size: 0.85rem;
+  }
+  #reader-container .reader-nav .eb-langbtn {
+    min-height: 34px;
+    padding: 0 8px;
+    font-size: 0.82rem;
+  }
+  /* On touch/mobile, users swipe the option pill directly — hide redundant scroll arrows next to #prev/#next */
+  #reader-container .reader-nav .eb-hnav {
+    display: none !important;
+  }
+  #reader-container .custom-toolbar {
+    padding: 12px 14px;
+    gap: 10px 12px;
+    border-radius: 16px;
+  }
+  :host(.reading) #reader-container .eb-toc {
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    width: calc(100% - 20px);
+    max-height: 54vh;
+    padding: 8px;
+  }
+  #reader-container .nb-tts-bar {
+    border-radius: 16px;
+    padding: 6px 10px;
+    gap: 6px;
+    max-width: calc(100% - 20px);
+  }
+  #reader-container .nb-tts-bar .nb-tts-voice {
+    max-width: 150px;
+  }
+}
+
+/* ---------- Accessibility ---------- */
+@media (prefers-reduced-motion: reduce) {
+  #reader-container.tools-open .custom-toolbar,
+  #reader-container .eb-toc:not([hidden]),
+  .eb-langpop:not([hidden]),
+  #reader-container .eb-wmbar:not([hidden]) {
+    animation: none;
+  }
+  .reader-nav button:active:not(:disabled),
+  .reader-header button:active:not(:disabled) {
+    transform: none;
+  }
+  :host(.reading) #reader-container .reader-top,
+  :host(.reading) #reader-container .reader-nav,
+  #reader-container #nb-ctrl-toggle {
+    transition: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .txt .in { color: #000; }
+  :host([data-theme="dark"]) .txt .in { color: #fff; }
+}

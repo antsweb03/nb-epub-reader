@@ -5,13 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>NB-EPUB-Reader Demo</title>
   <style>
-    body { margin: 0; font-family: system-ui, sans-serif; background: #eef1f5; color: #1c2350; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #f5f5f5; }
     header { max-width: 1100px; margin: 24px auto 0; padding: 0 16px; }
-    header h1 { margin: 0 0 6px; font-size: 1.4rem; }
-    header p { margin: 0; color: #5b6393; }
+    header h1 { margin: 0 0 6px; font-size: 1.4rem; color: #ff4d6a; }
+    header p { margin: 0; color: #b8a0a4; }
     .hint { max-width: 1100px; margin: 10px auto 0; padding: 0 16px; color: #8a4b08; font-size: .9rem; }
     .hint[hidden] { display: none; }
     nb-epub-reader { display: block; max-width: 1100px; margin: 16px auto 40px; }
+    /* when a book is open the plugin goes full-page itself */
+    nb-epub-reader.reading { max-width: none; margin: 0; }
+    body.nb-epub-reading > header,
+    body.nb-epub-reading > .hint { display: none; }
   </style>
 </head>
 <body>
@@ -25,46 +29,34 @@
   <nb-epub-reader id="reader" allow-file-picker="true"></nb-epub-reader>
 
   <!-- Built plugin (works after npm run build). Prefer npm run dev for development. -->
+  <script defer src="../dist/nb-epub-reader.iife.js"></script>
   <script>
-    // demo only: always load the newest build (no stale cache while developing)
-    document.write('<script src="../dist/nb-epub-reader.iife.js?nb=' + Date.now() + '"><\/script>');
-  </script>
-  <script>
-    (function () {
+    window.addEventListener("DOMContentLoaded", function () {
       var isFile = location.protocol === "file:";
       var hint = document.getElementById("fileHint");
       if (isFile && hint) hint.hidden = false;
 
       var reader = document.getElementById("reader");
       if (!reader || !reader.configure) {
-        document.body.insertAdjacentHTML(
-          "beforeend",
-          '<p class="hint">Plugin script missing. Run <code>npm run build</code>, then refresh. Or use <code>npm run dev</code>.</p>'
-        );
+        var p = document.createElement("p");
+        p.className = "hint";
+        p.textContent = "Plugin script missing. Run npm run build, then refresh. Or use npm run dev.";
+        document.body.appendChild(p);
         return;
       }
 
       reader.configure({
-        bookPrefixes: ["/demo/books/", "/books/", "demo/books/", "books/"],
-        allowFilePicker: true
-      });
-
-      reader.addEventListener("reader:open", function (e) {
-        console.log("opened", e.detail);
-      });
-      reader.addEventListener("reader:error", function (e) {
-        console.warn("error", e.detail);
+        bookPrefixes: ["/demo/books/", "/books/"],
+        allowFilePicker: true,
+        allowYoutube: true,
+        ttsEndpoint: isFile ? "" : "/api/tts"
       });
 
       // Auto-load sample only on http(s) (Vite / static server)
       if (!isFile) {
-        reader.loadFromUrl("/demo/books/sample.epub").catch(function () {
-          reader.loadFromUrl("books/sample.epub").catch(function (err) {
-            console.warn("Sample auto-open skipped", err);
-          });
-        });
+        reader.loadFromUrl("/demo/books/sample.epub").catch(function () {});
       }
-    })();
+    });
   </script>
 </body>
 </html>
