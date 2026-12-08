@@ -183,6 +183,7 @@ describe("NB-EPUB-Reader Security Test Suite", () => {
     expect(document.head.querySelector('link[href*="fonts.googleapis.com"]')).toBeNull();
     // Remote CSS url() must be stripped from inline styles
     expect(story.innerHTML).not.toMatch(/evil\.example|url\(/i);
+    expect(story.innerHTML).toMatch(/112233|rgb\(17,\s*34,\s*51\)/);
     expect(safeCss("background: url(https://evil.example/a.png); color: #112233")).toBe("color:#112233");
     expect(httpsUrl("https://evil.example/pixel.png", [])).toBe("");
     expect(fetchSpy).not.toHaveBeenCalled();

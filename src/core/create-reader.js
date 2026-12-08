@@ -14,6 +14,7 @@ import {
   SKIP_TAGS,
   safeHref,
   safeCss,
+  normalizeCssColor,
   httpsUrl,
   sanitizeSvgBytes,
   createSvgIcon
@@ -105,6 +106,107 @@ export function createReader(ctx) {
     s: "text-decoration:line-through", del: "text-decoration:line-through", strike: "text-decoration:line-through", sup: "vertical-align:super;font-size:smaller", sub: "vertical-align:sub;font-size:smaller" };
   const HEAD = { h1: "font-weight:700;font-size:1.6em;text-align:center", h2: "font-weight:700;font-size:1.4em;text-align:center", h3: "font-weight:700;font-size:1.2em", h4: "font-weight:700;font-size:1.1em", h5: "font-weight:700", h6: "font-weight:700" };
   const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const escAttr = s => esc(s).replace(/"/g, "&quot;");
+  let colorRules = [];
+  const cssColors = css => {
+    const c = /(?:^|;)color:(#[0-9a-f]{6})/.exec(css || "");
+    const b = /(?:^|;)background-color:(#[0-9a-f]{6})/.exec(css || "");
+    return { color: c ? c[1] : "", bg: b ? b[1] : "" };
+  };
+  const selSpec = sel => {
+    const ids = (sel.match(/#[a-z0-9_-]+/g) || []).length;
+    const classes = (sel.match(/\.[a-z0-9_-]+/g) || []).length;
+    const tags = (sel.replace(/[#.][a-z0-9_-]+/g, "").match(/[a-z][a-z0-9-]*/g) || []).length;
+    return ids * 100 + classes * 10 + tags;
+  };
+  const matchSimple = (el, sel) => {
+    const m = /^(?:([a-z][a-z0-9-]*)|\*)?(#[a-z0-9_-]+)?((?:\.[a-z0-9_-]+)*)$/.exec(sel);
+    if (!m || (!m[1] && !m[2] && !m[3])) return false;
+    if (m[1] && m[1] !== "*" && el.localName !== m[1]) return false;
+    if (m[2] && (el.getAttribute("id") || "").toLowerCase() !== m[2].slice(1)) return false;
+    if (m[3]) {
+      const have = new Set((el.getAttribute("class") || "").toLowerCase().split(/\s+/).filter(Boolean));
+      for (const c of m[3].split(".").filter(Boolean)) if (!have.has(c)) return false;
+    }
+    return true;
+  };
+  const selectorMatches = (el, sel) => {
+    const parts = sel.split(/\s+/).filter(Boolean);
+    if (!parts.length || parts.length > 4 || !matchSimple(el, parts[parts.length - 1])) return false;
+    let node = el.parentElement;
+    for (let i = parts.length - 2; i >= 0; i--) {
+      while (node && !matchSimple(node, parts[i])) node = node.parentElement;
+      if (!node) return false;
+      node = node.parentElement;
+    }
+    return true;
+  };
+  const rulePaint = el => {
+    let color = "", bg = "", cs = -1, bs = -1;
+    for (let i = 0; i < colorRules.length; i++) {
+      const r = colorRules[i];
+      if (!selectorMatches(el, r.sel)) continue;
+      const sp = r.spec * 10000 + i;
+      if (r.color && sp >= cs) { color = r.color; cs = sp; }
+      if (r.bg && sp >= bs) { bg = r.bg; bs = sp; }
+    }
+    return { color, bg };
+  };
+  const paintAt = el => {
+    const inline = cssColors(safeCss(el.getAttribute("style") || ""));
+    if (!inline.color && el.localName === "font") inline.color = normalizeCssColor(el.getAttribute("color") || "");
+    const rule = rulePaint(el);
+    return { color: inline.color || rule.color, bg: inline.bg || rule.bg };
+  };
+  const nearestPaint = el => {
+    let color = "", bg = "";
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const p = paintAt(n);
+      if (!color && p.color) color = p.color;
+      if (!bg && p.bg) bg = p.bg;
+      if ((color && bg) || n.localName === "body") break;
+    }
+    return { color, bg };
+  };
+  const withPaint = (el, css) => {
+    const parts = css ? [css] : [];
+    const near = nearestPaint(el);
+    const joined = parts.join(";");
+    if (near.color && !/(?:^|;)color:/.test(joined)) parts.push("color:" + near.color);
+    if (near.bg && !/(?:^|;)background-color:/.test(joined)) parts.push("background-color:" + near.bg);
+    return parts.join(";");
+  };
+  function parseColorRules(css) {
+    css = String(css || "").slice(0, 300000).replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = [];
+    let i = 0;
+    while (i < css.length && rules.length < 500) {
+      while (i < css.length && /\s/.test(css[i])) i++;
+      if (i >= css.length) break;
+      if (css[i] === "}") { i++; continue; }
+      if (css[i] === "@") {
+        const semi = css.indexOf(";", i), brace = css.indexOf("{", i);
+        if (brace < 0 || (semi >= 0 && semi < brace)) { i = semi < 0 ? css.length : semi + 1; continue; }
+        i = brace + 1;
+        continue;
+      }
+      const brace = css.indexOf("{", i);
+      if (brace < 0) break;
+      const end = css.indexOf("}", brace + 1);
+      if (end < 0) break;
+      const body = safeCss(css.slice(brace + 1, end), true);
+      const paint = cssColors(body);
+      const selText = css.slice(i, brace);
+      i = end + 1;
+      if (!paint.color && !paint.bg) continue;
+      for (const part of selText.split(",")) {
+        const sel = part.trim().toLowerCase().replace(/\s+/g, " ");
+        if (!sel || sel.length > 120 || /[>+~[\]:]/.test(sel) || !selSpec(sel)) continue;
+        rules.push({ sel, spec: selSpec(sel), color: paint.color, bg: paint.bg });
+      }
+    }
+    return rules;
+  }
   function inl(n, pre, depth = 0) {   // inline content -> the small HTML subset richInto() accepts (p / span style / br / a)
     if (depth > LIM.maxDepth) return "";
     let o = "";
@@ -114,8 +216,17 @@ export function createReader(ctx) {
         const t = c.localName; if (SKIP.has(t) || t === "img" || t === "image") continue;
         if (t === "br") { o += "<br>"; continue; }
         const s = inl(c, pre, depth + 1);
-        if (t === "a") { const h = safeHref(c.getAttribute("href") || ""); o += h ? '<a href="' + esc(h).replace(/"/g, "&quot;") + '">' + s + "</a>" : s; }
-        else o += SPN[t] ? '<span data-s="' + SPN[t] + '">' + s + "</span>" : s;
+        const bits = [];
+        if (SPN[t]) bits.push(SPN[t]);
+        const safe = safeCss(c.getAttribute("style") || "");
+        if (safe) bits.push(safe);
+        let css = bits.join(";");
+        const own = paintAt(c);
+        if (own.color && !/(?:^|;)color:/.test(css)) css = css ? css + ";color:" + own.color : "color:" + own.color;
+        if (own.bg && !/(?:^|;)background-color:/.test(css)) css = css ? css + ";background-color:" + own.bg : "background-color:" + own.bg;
+        const wrapped = css ? '<span data-s="' + escAttr(css) + '">' + s + "</span>" : s;
+        if (t === "a") { const h = safeHref(c.getAttribute("href") || ""); o += h ? '<a href="' + escAttr(h) + '">' + wrapped + "</a>" : wrapped; }
+        else o += wrapped;
       }
     }
     return o;
@@ -203,7 +314,7 @@ export function createReader(ctx) {
       if (cur.len || cur.url || cur.imageUrl) flush();
       place(); cur.url = o.u; cur.imageUrl = o.ext;
     }
-    const pCss = (c, t) => { const al = /text-align:\s*(center|right|justify)/.exec(c.getAttribute("style") || ""); return /^h[1-6]$/.test(t) ? HEAD[t] : al ? "text-align:" + al[1] : ""; };
+    const pCss = (c, t) => withPaint(c, /^h[1-6]$/.test(t) ? [HEAD[t], safeCss(c.getAttribute("style") || "", true)].filter(Boolean).join(";") : safeCss(c.getAttribute("style") || "", true));
     function trOf(sec) {   // one hidden translation block -> { text, html, spans, links, chapter } in the reader's small HTML subset
       let html = "", text = "", n = 0;
       (function w(x, depth) {
@@ -230,6 +341,25 @@ export function createReader(ctx) {
       cur.html += "<p" + (css ? ' data-s="' + css + '"' : "") + ">" + (t === "li" ? "• " : "") + inl(c, t === "pre") + "</p>";
       cur.text += (cur.text ? "\n" : "") + text; cur.len += text.length;
     }
+    async function chapterColorRules(doc, basePath) {
+      let css = "";
+      for (const s of byTag(doc, "style")) css += "\n" + (s.textContent || "");
+      for (const l of byTag(doc, "link")) {
+        const rel = (l.getAttribute("rel") || "").toLowerCase();
+        const type = (l.getAttribute("type") || "").toLowerCase();
+        const href = (l.getAttribute("href") || "").trim();
+        if (!href || /^(https?:|\/\/|data:)/i.test(href)) continue;
+        if (rel && !/(^|\s)stylesheet(\s|$)/.test(rel) && type !== "text/css") continue;
+        if (!rel && type !== "text/css") continue;
+        const p = rp(basePath, href);
+        if (!p || !zip.has(p)) continue;
+        try {
+          const b = await zip.read(p, LIM.chapterBytes);
+          if (b) css += "\n" + dec.decode(b);
+        } catch {}
+      }
+      return parseColorRules(css);
+    }
     for (const it of spine) {
       if (pages.length >= LIM.pages) break;
       path = it.path; pend = [path]; firstOf[path] = pages.length;
@@ -241,7 +371,9 @@ export function createReader(ctx) {
         if (/^https?:\/\//i.test(h.trim())) { imgs.set(im, { u: "", ext: ext || httpsUrl(h, getRemoteImgHosts()) }); continue; }   // external <img src="https://...">
         const p = rp(path, h); imgs.set(im, { u: await blobOf(p, (byPath[p] || {}).type), ext }); }
       fileTr = {}; maxc = body.querySelector("[data-eb-tr]") ? Infinity : MAXC;   // a multi-language page file stays ONE page, so every language lines up
-      walk(body, imgs); flush();
+      colorRules = await chapterColorRules(doc, path);
+      try { walk(body, imgs); flush(); }
+      finally { colorRules = []; }
       const fp = pages[firstOf[path]];
       if (fp && Object.keys(fileTr).length && firstOf[path] < pages.length) fp.tr = Object.assign(fp.tr || {}, fileTr);
     }
@@ -581,15 +713,15 @@ export function createReader(ctx) {
     for (let t = 0.05; t < 1; t += 0.05) { const m = hexOf(a.map((v, i) => v + (z[i] - v) * t)); if (contrast(m, bg) >= min) return m; }
     return ink;
   }
-  function recolor(story, base, ink) {
+  function recolor(story, base, ink, lockInk) {
     story.style.setProperty("--lnk", contrast("#0b4fa8", base) >= contrast("#7ab8ff", base) ? "#0b4fa8" : "#7ab8ff");   // link colour follows the page, not the theme
     const walk = (el, bg, fg) => {
       for (const c of el.children) {
         if (c.nodeName === "BR") continue;
         if (c.nodeName === "A") { walk(c, bg, fg); continue; }
-        const ownC = c.dataset.c || "", ownB = c.dataset.bg || "", b = ownB || bg;
-        let f = ownC || fg, set = ownC;
-        if (ownC || ownB) { const nf = legible(f, b, needFor(c)); if (nf !== f) { f = nf; set = nf; } }
+        const ownC = lockInk ? "" : (c.dataset.c || ""), ownB = c.dataset.bg || "", b = ownB || bg;
+        let f = ownC || fg, set = lockInk ? ink : ownC;
+        if (!lockInk && (ownC || ownB)) { const nf = legible(f, b, needFor(c)); if (nf !== f) { f = nf; set = nf; } }
         c.style.color = set;
         walk(c, b, f);
       }
@@ -612,7 +744,7 @@ export function createReader(ctx) {
     const bk = $("book");                                       // the author/title cards follow the same page colours
     if (bg) { bk.style.setProperty("--info-bg", bg); bk.style.setProperty("--info-ink", color); bk.style.setProperty("--info-name", color); }
     else ["--info-bg", "--info-ink", "--info-name"].forEach(k => bk.style.removeProperty(k));
-    recolor(story, base, color || themeInk());
+    recolor(story, base, color || themeInk(), !!ov.color);
   }
   // Rich story text: the .epub carries a small whitelisted HTML subset (<p>, <span style>, <br>, <a>).
   // Everything is re-built element by element here, so nothing else in the file can ever reach the page.
@@ -1068,6 +1200,20 @@ export function createReader(ctx) {
   audSeek.oninput = () => { audSeeking = true; if (audEl.duration > 0) audTime.textContent = fmtT(audSeek.value / 1000 * audEl.duration) + " / " + fmtT(audEl.duration); };
   audSeek.onchange = () => { if (audEl.duration > 0) audEl.currentTime = audSeek.value / 1000 * audEl.duration; audSeeking = false; };
   audSpd.onclick = () => { spdI = (spdI + 1) % SPEEDS.length; audEl.defaultPlaybackRate = audEl.playbackRate = SPEEDS[spdI]; audSpd.textContent = SPEEDS[spdI] + "×"; };
+  const audClose = document.createElement("button");
+  audClose.type = "button";
+  audClose.id = "eb-aclose";
+  audClose.className = "eb-aclose";
+  audClose.setAttribute("aria-label", "Close audio");
+  audClose.title = "Close audio";
+  audClose.replaceChildren(iconEl("x", 16));
+  audSpd.insertAdjacentElement("afterend", audClose);
+  audClose.onclick = () => {
+    try { audEl.pause(); } catch {}
+    audBar.hidden = true;
+    audBtn.setAttribute("aria-pressed", "false");
+    audPaint();
+  };
   ["play", "pause", "ended", "timeupdate", "loadedmetadata", "durationchange"].forEach(ev => audEl.addEventListener(ev, audPaint));
   ["waiting", "stalled"].forEach(ev => audEl.addEventListener(ev, () => { if (!audEl.paused) audBusy(true); }));
   ["playing", "canplay", "pause", "ended", "emptied"].forEach(ev => audEl.addEventListener(ev, () => audBusy(false)));
@@ -1699,6 +1845,7 @@ export function createReader(ctx) {
     themeRoot.dataset.theme = themeRoot.dataset.theme === "dark" ? "light" : "dark";
     lsSet("theme", themeRoot.dataset.theme);
     restyle();
+    syncUI();
   };
 
   // alignment / font / italic / colours
@@ -1713,8 +1860,8 @@ export function createReader(ctx) {
     for (const [id, key] of [["alignSeg", "align"], ["fontSeg", "font"]])
       $(id).querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === (ov[key] || "auto"))));
     $("italicBtn").setAttribute("aria-pressed", String(ov.italic));
-    $("textColorPicker").value = ov.color || "#1c2350";
-    $("bgColorPicker").value = ov.bg || "#ffffff";
+    $("textColorPicker").value = ov.color || (dark() ? "#ece7e4" : "#1b1b1f");
+    $("bgColorPicker").value = ov.bg || (dark() ? "#140a0c" : "#ffffff");
     themeRoot.dataset.tone = Object.keys(TONES).find(k => ov.bg && ov.bg.toLowerCase() === TONES[k].bg) || "";
     $("toneSeg").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(!!ov.bg && ov.bg.toLowerCase() === TONES[x.dataset.tone].bg)));
   }

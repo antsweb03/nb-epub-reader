@@ -187,6 +187,15 @@
   margin: 8px auto 0;
   border-radius: 999px;
 }
+#reader-container .eb-aud .eb-aclose {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 50%;
+}
 
 :host(.reading) #reader-container .reader-nav {
   position: absolute;
@@ -261,8 +270,39 @@
 }
 
 :host(.reading) #reader-container .reader-nav .custom-toolbar {
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + 12px);
   z-index: 50;
+}
+
+#reader-container .custom-toolbar input[type="color"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 40px;
+  height: 28px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+  cursor: pointer;
+  overflow: hidden;
+  vertical-align: middle;
+}
+#reader-container .custom-toolbar input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+#reader-container .custom-toolbar input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 5px;
+}
+#reader-container .custom-toolbar input[type="color"]::-moz-color-swatch {
+  border: 0;
+}
+@media (max-width: 1100px), (pointer: coarse) {
+  #reader-container .custom-toolbar input[type="color"] {
+    width: 42px;
+    height: 36px;
+  }
 }
 
 :host(.reading) #reader-container.nb-opts-open .txt {
