@@ -7,7 +7,7 @@
 3. On the book page:
 
 ```html
-<script type="module" src="/assets/nb-epub-reader.js?v=1.0.0"></script>
+<script type="module" src="/assets/nb-epub-reader.js?v=1.0.1"></script>
 <nb-epub-reader id="reader" allow-file-picker="false"></nb-epub-reader>
 <script type="module" src="/assets/open-book.js"
   data-book='{"url":"/books/story.nbe","key":"HEX_OR_BASE64URL_KEY","watermark":"Order #123"}'></script>

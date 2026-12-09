@@ -416,7 +416,6 @@
 /* ---------- Floating panels ---------- */
 .custom-toolbar,
 #reader-container .eb-toc,
-.eb-aud,
 .eb-langpop,
 #reader-container .eb-wmbar {
   background: var(--glass-bg-strong);
@@ -425,10 +424,6 @@
   border-radius: 18px;
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge);
 }
-
-.eb-aud { margin: 8px 12px 0; padding: 8px 14px; }
-.eb-aud button { color: var(--glass-ink); border-color: var(--glass-border); }
-.eb-aud .eb-as { color: var(--glass-ink-soft); }
 
 #reader-container .eb-toc h3 { color: var(--glass-ink-soft); }
 #reader-container .eb-toc button { color: var(--glass-ink); border-radius: 12px; }

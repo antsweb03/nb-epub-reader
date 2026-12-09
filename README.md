@@ -37,7 +37,7 @@ Built as a standard Web Component (`<nb-epub-reader>`) with Shadow DOM CSS isola
 
 | Environment | Requirement |
 | --- | --- |
-| **Plugin Version** | `1.0.0` |
+| **Plugin Version** | `1.0.1` |
 | **JavaScript Target** | `ES2022` (ESM `dist/nb-epub-reader.js` & IIFE `dist/nb-epub-reader.iife.js`) |
 | **Node.js** (dev / build / CLI / TTS server) | **Node.js `>= 18`** |
 
@@ -64,7 +64,7 @@ Built as a standard Web Component (`<nb-epub-reader>`) with Shadow DOM CSS isola
 ```html
 <script
   type="module"
-  src="/assets/nb-epub-reader-v1.0.0.js"
+  src="/assets/nb-epub-reader-v1.0.1.js"
   integrity="sha384-REPLACE_WITH_DIST_SRI_HASH"
   crossorigin="anonymous"></script>
 

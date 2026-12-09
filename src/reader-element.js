@@ -292,6 +292,7 @@ export class NbEpubReader extends HTMLElement {
       "pointerdown",
       (e) => {
         if (e.pointerType === "touch" || e.button !== 0) return;
+        if (e.target.closest && e.target.closest(".eb-aud")) return;
         down = true;
         dragging = false;
         startX = e.clientX;

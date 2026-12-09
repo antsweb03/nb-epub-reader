@@ -398,7 +398,9 @@ export function createReader(ctx) {
     async function audioOf(ref) {   // https link, or a file inside the EPUB -> a playable URL ("" if unusable)
       ref = String(ref || "").trim(); if (!ref) return "";
       if (/^https?:\/\//i.test(ref)) return httpsUrl(ref, getRemoteAudioHosts());
-      const ap = rp(opfPath, ref); if (audBlobs.has(ap)) return audBlobs.get(ap);
+      const ap = zip.has(ref) ? ref : rp(opfPath, ref);   // manifest paths are already inside the book; eb:audio paths are relative to the OPF
+      if (!ap) return "";
+      if (audBlobs.has(ap)) return audBlobs.get(ap);
       let u = "";
       try {
         const it = byPath[ap], t = ((it && it.type) || AUD_EXT[(ap.split(".").pop() || "").toLowerCase()] || "").toLowerCase().split(";")[0];
@@ -1108,8 +1110,8 @@ export function createReader(ctx) {
   const audEl = new Audio(); audEl.preload = "none";
   const audBtn = $("eb-audio-btn"), audBar = $("eb-aud"), audPlay = $("eb-aplay"), audSeek = $("eb-aseek"),
         audTime = $("eb-atime"), audSpd = $("eb-aspd"), audErr = $("eb-aerr"), audStat = $("eb-astat");
-  const SPEEDS = [1, 1.25, 1.5, 2, 0.75], LOADING = "Loading…";
-  let spdI = 0, audLoaded = "", audKeyNow = "", audPos = {}, audBlobs = new Map(), audSeeking = false, audTok = 0, audBusyT = 0, audRestore = null;
+  const SPEEDS = [0.5, 1, 1.25, 1.5, 2], LOADING = "Loading…";
+  let spdI = 1, audLoaded = "", audKeyNow = "", audPos = {}, audBlobs = new Map(), audSeeking = false, audTok = 0, audBusyT = 0, audRestore = null;
   const fmtT = t => { t = isFinite(t) && t > 0 ? Math.floor(t) : 0; return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
   function audSrc() {
     const A = book && book.meta && book.meta.audio; if (!A) return "";
@@ -1127,18 +1129,54 @@ export function createReader(ctx) {
     else { audPlay.removeAttribute("aria-busy"); if (audStat.textContent === LOADING) audNote(""); }
   }
   function audPaint() {
-    const playing = !audEl.paused && !audEl.ended;
+    const playing = !audEl.paused && !audEl.ended && !!audLoaded;
     audPlay.replaceChildren(iconEl(playing ? "pause" : "play", 16)); audPlay.setAttribute("aria-label", playing ? "Pause" : "Play");
     audBtn.classList.toggle("eb-live", playing);
-    audTime.textContent = fmtT(audEl.currentTime) + " / " + fmtT(audEl.duration);
+    if (!audBtn.hidden) {
+      audBtn.setAttribute("aria-pressed", String(playing));
+      const label = playing ? "Pause music" : "Play music";
+      audBtn.title = label; audBtn.setAttribute("aria-label", label);
+    }
+    const cur = fmtT(audEl.currentTime), dur = fmtT(audEl.duration);
+    audTime.textContent = cur + " / " + dur;
     audSeek.disabled = !(audEl.duration > 0 && isFinite(audEl.duration));              // seeking only once the length is known
+    audSeek.setAttribute("aria-valuetext", cur + " of " + dur);
     if (!audSeeking) audSeek.value = audEl.duration > 0 ? Math.round(audEl.currentTime / audEl.duration * 1000) : 0;
+  }
+  function spdLabel(n) { return String(n) + "×"; }
+  function audApplySpeed() {
+    const rate = SPEEDS[spdI] || 1;
+    audEl.defaultPlaybackRate = rate;
+    audEl.playbackRate = rate;             // live rate change: the track keeps its place
+    const label = spdLabel(rate);
+    audSpd.textContent = label;
+    audSpd.setAttribute("aria-label", "Playback speed, " + label);
+    [...spdPop.children].forEach((b, i) => b.setAttribute("aria-selected", String(i === spdI)));
+  }
+  function audSetOpen(on) {
+    audBar.hidden = !on;
+    if (!on) closeSpd();
+    if (on) hs.scrollTo({ left: 0, behavior: "smooth" });
+    hnav();
+  }
+  function audPlayingNow() { return !!audLoaded && audLoaded === audSrc() && !audEl.paused && !audEl.ended; }
+  function audToggle() {
+    const src = audSrc(); if (!src) return;
+    if (audLoaded !== src) { audLoad(src, true); return; }
+    audErr.hidden = true;
+    if (audEl.paused || audEl.ended) {
+      if (audEl.ended) { try { audEl.currentTime = 0; } catch {} }
+      audEl.play().catch(audFail);
+    } else audEl.pause();
   }
   function audStop() {
     ++audTok; audBusy(false); audNote("");
     try { audEl.pause(); audEl.removeAttribute("src"); audEl.load(); } catch {}
     audLoaded = ""; audKeyNow = ""; audPos = {}; audBlobs = new Map(); audErr.hidden = true; audSeek.disabled = true;
-    audBar.hidden = true; audBtn.setAttribute("aria-pressed", "false"); audBtn.hidden = true; audPaint(); hnav();
+    audBar.hidden = true; audBtn.setAttribute("aria-pressed", "false"); audBtn.hidden = true;
+    audBtn.title = "Listen to audio"; audBtn.setAttribute("aria-label", "Listen to audio");
+    closeSpd();
+    audPaint(); hnav();
   }
   function audFail(e) {                                       // one place for every failure: play() rejections and <audio> error events
     const n = e && e.name, c = audEl.error ? audEl.error.code : 0;
@@ -1172,7 +1210,7 @@ export function createReader(ctx) {
       if (audRestore) audEl.removeEventListener("loadedmetadata", audRestore);
       audRestore = null;
       if (pos) { audRestore = () => { try { audEl.currentTime = pos; } catch {} }; audEl.addEventListener("loadedmetadata", audRestore, { once: true }); }
-      audEl.defaultPlaybackRate = audEl.playbackRate = SPEEDS[spdI];
+      audApplySpeed();
       if (autoplay) await audEl.play(); else audBusy(false);   // preload="none": nothing buffers until play, so nothing to wait for
     } catch (e) { if (tok === audTok) audFail(e); return; }
     audPaint();
@@ -1184,34 +1222,86 @@ export function createReader(ctx) {
     try { audEl.pause(); } catch {}
     audLoaded = ""; audKeyNow = ""; audEl.removeAttribute("src"); audEl.load(); audSeek.value = 0; audErr.hidden = true;
     audBtn.hidden = !src; hnav();
-    if (!src) { audBar.hidden = true; audBtn.setAttribute("aria-pressed", "false"); audSeek.disabled = true; audPaint(); return; }
+    if (!src) {
+      audBar.hidden = true; audBtn.setAttribute("aria-pressed", "false"); audSeek.disabled = true;
+      audBtn.title = "Listen to audio"; audBtn.setAttribute("aria-label", "Listen to audio");
+      audPaint(); return;
+    }
     if (!audBar.hidden) audLoad(src, was); else audPaint();
   }
   audBtn.onclick = () => {
     const src = audSrc(); if (!src) return;
-    const open = audBar.hidden; audBar.hidden = !open; audBtn.setAttribute("aria-pressed", String(open));
-    if (open) audLoad(src, audLoaded !== src);   // opening the player starts the narration
+    if (audPlayingNow()) {                                   // icon turns the music off and puts the controls away
+      try { audEl.pause(); } catch {}
+      audSetOpen(false); audPaint(); return;
+    }
+    audSetOpen(true);                                        // icon turns the music on and starts it at once
+    audToggle();
   };
-  audPlay.onclick = () => {
-    const src = audSrc(); if (!src) return;
-    if (audLoaded !== src) { audLoad(src, true); return; }     // first play, or retry after an error
-    if (audEl.paused || audEl.ended) { audErr.hidden = true; audEl.play().catch(audFail); } else audEl.pause();
-  };
+  audPlay.onclick = e => { e.stopPropagation(); audToggle(); };   // pause or resume without hiding the controls
   audSeek.oninput = () => { audSeeking = true; if (audEl.duration > 0) audTime.textContent = fmtT(audSeek.value / 1000 * audEl.duration) + " / " + fmtT(audEl.duration); };
   audSeek.onchange = () => { if (audEl.duration > 0) audEl.currentTime = audSeek.value / 1000 * audEl.duration; audSeeking = false; };
-  audSpd.onclick = () => { spdI = (spdI + 1) % SPEEDS.length; audEl.defaultPlaybackRate = audEl.playbackRate = SPEEDS[spdI]; audSpd.textContent = SPEEDS[spdI] + "×"; };
-  const audClose = document.createElement("button");
-  audClose.type = "button";
-  audClose.id = "eb-aclose";
-  audClose.className = "eb-aclose";
-  audClose.setAttribute("aria-label", "Close audio");
-  audClose.title = "Close audio";
-  audClose.replaceChildren(iconEl("x", 16));
-  audSpd.insertAdjacentElement("afterend", audClose);
-  audClose.onclick = () => {
+  const spdPop = document.createElement("div");
+  spdPop.className = "eb-spdpop";
+  spdPop.hidden = true;
+  spdPop.setAttribute("role", "listbox");
+  spdPop.setAttribute("aria-label", "Playback speed");
+  SPEEDS.forEach((n, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "eb-spdopt";
+    b.setAttribute("role", "option");
+    b.textContent = spdLabel(n);
+    b.onclick = e => { e.stopPropagation(); spdI = i; audApplySpeed(); closeSpd(); audSpd.focus({ preventScroll: true }); };
+    spdPop.appendChild(b);
+  });
+  root.appendChild(spdPop);
+  function closeSpd() {
+    if (spdPop.hidden) return;
+    spdPop.hidden = true;
+    audSpd.setAttribute("aria-expanded", "false");
+  }
+  function placeSpd() {
+    const r = audSpd.getBoundingClientRect();
+    const w = 112;
+    const left = Math.max(8, Math.min(r.left + (r.width - w) / 2, innerWidth - w - 8));
+    spdPop.style.width = w + "px";
+    spdPop.style.left = left + "px";
+    spdPop.style.top = "auto";
+    spdPop.style.bottom = (innerHeight - r.top + 8) + "px";
+  }
+  function openSpd() {
+    audApplySpeed();
+    spdPop.hidden = false;
+    placeSpd();
+    audSpd.setAttribute("aria-expanded", "true");
+    const cur = spdPop.children[spdI];
+    if (cur) cur.focus({ preventScroll: true });
+  }
+  audSpd.onclick = e => { e.stopPropagation(); spdPop.hidden ? openSpd() : closeSpd(); };
+  spdPop.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key === "Escape") { e.preventDefault(); closeSpd(); audSpd.focus({ preventScroll: true }); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const n = spdPop.children.length;
+      const cur = [...spdPop.children].indexOf(root.activeElement);
+      const next = cur < 0 ? spdI : (cur + (e.key === "ArrowDown" ? 1 : -1) + n) % n;
+      spdPop.children[next].focus({ preventScroll: true });
+    }
+  });
+  onDoc("pointerdown", e => {
+    if (spdPop.hidden) return;
+    const t = tgt(e);
+    if (t && (spdPop.contains(t) || audSpd.contains(t))) return;
+    closeSpd();
+  }, true);
+  onWin("resize", () => { if (!spdPop.hidden) placeSpd(); });
+  hs.addEventListener("scroll", () => { if (!spdPop.hidden) placeSpd(); }, { passive: true });
+  $("eb-aclose").onclick = e => {
+    e.stopPropagation();
     try { audEl.pause(); } catch {}
-    audBar.hidden = true;
-    audBtn.setAttribute("aria-pressed", "false");
+    audSetOpen(false);
     audPaint();
   };
   ["play", "pause", "ended", "timeupdate", "loadedmetadata", "durationchange"].forEach(ev => audEl.addEventListener(ev, audPaint));
@@ -1683,7 +1773,7 @@ export function createReader(ctx) {
   $("prev").onclick = () => go(idx - 1);
   $("next").onclick = () => go(idx + 1);
   onDoc("keydown", e => {
-    if (!book || ["INPUT", "SELECT", "TEXTAREA"].includes(tgt(e).tagName) || (tgt(e).closest && tgt(e).closest("#eb-toc"))) return;
+    if (!book || ["INPUT", "SELECT", "TEXTAREA"].includes(tgt(e).tagName) || (tgt(e).closest && tgt(e).closest("#eb-toc, .eb-spdpop"))) return;
     if (e.key === "ArrowRight" || e.key === "PageDown") go(idx + 1);
     else if (e.key === "ArrowLeft" || e.key === "PageUp") go(idx - 1);
     else if (e.key === "Home") go(0);

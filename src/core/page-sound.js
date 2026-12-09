@@ -1,10 +1,10 @@
 /**
- * Natural paper page-turn sound synthesized via Web Audio API.
+ * Paper page-turn sound synthesized via Web Audio API.
+ * A real sheet is a short flick, a few dry crinkles, then a soft landing.
  * Zero external audio files, zero network requests, CSP-safe.
  */
 
 let sharedCtx = null;
-let noiseBuffer = null;
 
 function getAudioContext() {
   if (typeof window === "undefined") return null;
@@ -13,7 +13,6 @@ function getAudioContext() {
   if (!sharedCtx || sharedCtx.state === "closed") {
     try {
       sharedCtx = new Ctor();
-      noiseBuffer = null;
     } catch {
       return null;
     }
@@ -24,21 +23,9 @@ function getAudioContext() {
   return sharedCtx;
 }
 
-/**
- * Generates a pink-tinted noise buffer (warmer and more papery than white noise).
- */
-function getPaperNoiseBuffer(ctx) {
-  if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
-    return noiseBuffer;
-  }
-  const duration = 0.5;
-  const length = Math.floor(ctx.sampleRate * duration);
-  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-
-  // Paul Kellet pink-noise approximation for warm organic paper texture
+function pinkSource() {
   let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-  for (let i = 0; i < length; i++) {
+  return () => {
     const white = Math.random() * 2 - 1;
     b0 = 0.99886 * b0 + white * 0.0555179;
     b1 = 0.99332 * b1 + white * 0.0750759;
@@ -48,15 +35,92 @@ function getPaperNoiseBuffer(ctx) {
     b5 = -0.7616 * b5 - white * 0.0168980;
     const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
     b6 = white * 0.115926;
-    data[i] = Math.max(-1, Math.min(1, pink));
+    return pink;
+  };
+}
+
+/**
+ * Build one page flip. Each call is a little different, like a real sheet.
+ * @param {BaseAudioContext} ctx
+ * @param {boolean} forward
+ */
+function makeFlipBuffer(ctx, forward) {
+  const sr = ctx.sampleRate;
+  const dur = 0.44;
+  const n = Math.floor(sr * dur);
+  const buffer = ctx.createBuffer(1, n, sr);
+  const data = buffer.getChannelData(0);
+  const pink = pinkSource();
+
+  const addBurst = (start, len, amp, hpHz, lpHz) => {
+    const i0 = Math.max(0, Math.floor(start * sr));
+    const i1 = Math.min(n, i0 + Math.max(8, Math.floor(len * sr)));
+    const span = i1 - i0;
+    if (span < 4 || amp <= 0) return;
+    const dt = 1 / sr;
+    const lpA = dt / (dt + 1 / (2 * Math.PI * lpHz));
+    const hpA = (1 / (2 * Math.PI * hpHz)) / ((1 / (2 * Math.PI * hpHz)) + dt);
+    let lp = 0, prev = 0, hp = 0;
+    for (let i = i0; i < i1; i++) {
+      const u = (i - i0) / span;
+      const attack = u < 0.08 ? u / 0.08 : 1;
+      const env = attack * Math.exp(-Math.max(0, u - 0.08) * 7.2);
+      const x = pink() * 0.82 + (Math.random() * 2 - 1) * 0.18;
+      lp += lpA * (x - lp);
+      hp = hpA * (hp + lp - prev);
+      prev = lp;
+      data[i] += hp * env * amp;
+    }
+  };
+
+  // Corner leaving the stack: a short dry flick, not a wind swell.
+  addBurst(0.004, forward ? 0.02 : 0.026, forward ? 0.72 : 0.5, 1600, 6800);
+
+  // The sheet bends. Paper crinkles in a handful of uneven ticks.
+  let t = 0.03;
+  const crinkles = 5 + Math.floor(Math.random() * 3);
+  for (let k = 0; k < crinkles; k++) {
+    t += 0.014 + Math.random() * 0.034;
+    if (t > 0.24) break;
+    const bright = 1100 + Math.random() * 2600;
+    const amp = (0.55 + Math.random() * 0.55) * (forward ? 1 : 0.82);
+    addBurst(t, 0.014 + Math.random() * 0.028, amp, bright * 0.45, Math.min(7600, bright * 1.7));
   }
-  noiseBuffer = buffer;
+
+  // Quiet air under the crinkles, kept low so it stays paper and not a whoosh.
+  addBurst(0.04, forward ? 0.18 : 0.22, 0.16, 280, 1500);
+
+  // Page meets the other side as the turn eases in (animation is ~460ms).
+  const land = (forward ? 0.28 : 0.32) + Math.random() * 0.03;
+  addBurst(land, 0.046, forward ? 0.62 : 0.46, 240, 2100);
+  addBurst(land + 0.006, 0.016, 0.34, 2200, 7400);
+
+  const f0 = forward ? 168 : 142;
+  const i0 = Math.floor(land * sr);
+  const i1 = Math.min(n, i0 + Math.floor(sr * 0.055));
+  for (let i = i0; i < i1; i++) {
+    const u = (i - i0) / (i1 - i0);
+    data[i] += Math.sin((2 * Math.PI * f0 * (i - i0)) / sr) * Math.exp(-u * 8) * 0.055;
+  }
+
+  const fadeIn = Math.floor(sr * 0.003);
+  const fadeOut = Math.floor(sr * 0.02);
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    let g = 1;
+    if (i < fadeIn) g = i / fadeIn;
+    else if (i > n - fadeOut) g = (n - i) / fadeOut;
+    data[i] *= g;
+    peak = Math.max(peak, Math.abs(data[i]));
+  }
+  const norm = peak > 0.0008 ? 0.86 / peak : 1;
+  for (let i = 0; i < n; i++) data[i] = Math.tanh(data[i] * norm);
   return buffer;
 }
 
 /**
- * Plays a realistic, subtle paper page-turn sound.
- * @param {boolean} [forward=true] - Slight acoustic variation between forward and backward turns.
+ * Plays a close, dry paper page turn.
+ * @param {boolean} [forward=true] Forward turns are a little quicker and brighter.
  */
 export function playPageTurnSound(forward = true) {
   const ctx = getAudioContext();
@@ -64,90 +128,28 @@ export function playPageTurnSound(forward = true) {
 
   try {
     const now = ctx.currentTime;
-    const jitter = 0.94 + Math.random() * 0.12; // subtle organic variation per turn
-    const buf = getPaperNoiseBuffer(ctx);
+    const src = ctx.createBufferSource();
+    src.buffer = makeFlipBuffer(ctx, forward !== false);
 
-    // Master low-pass shelf to keep the paper sound warm and never harsh
-    const master = ctx.createGain();
-    master.gain.setValueAtTime(0.32, now);
+    const tone = ctx.createBiquadFilter();
+    tone.type = "highpass";
+    tone.frequency.value = 180;
+    tone.Q.value = 0.7;
 
-    const warmth = ctx.createBiquadFilter();
-    warmth.type = "lowpass";
-    warmth.frequency.setValueAtTime(4600 * jitter, now);
-    warmth.Q.setValueAtTime(0.7, now);
-    master.connect(warmth);
-    warmth.connect(ctx.destination);
+    const air = ctx.createBiquadFilter();
+    air.type = "lowpass";
+    air.frequency.value = forward !== false ? 6200 : 5200;
+    air.Q.value = 0.6;
 
-    // 1. Paper lift & slide swoosh (bandpass sweeping across paper friction frequencies)
-    const src1 = ctx.createBufferSource();
-    src1.buffer = buf;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(forward !== false ? 0.5 : 0.42, now);
 
-    const bp = ctx.createBiquadFilter();
-    bp.type = "bandpass";
-    bp.Q.setValueAtTime(1.35, now);
-    if (forward) {
-      bp.frequency.setValueAtTime(1050 * jitter, now);
-      bp.frequency.exponentialRampToValueAtTime(2500 * jitter, now + 0.085);
-      bp.frequency.exponentialRampToValueAtTime(720 * jitter, now + 0.27);
-    } else {
-      bp.frequency.setValueAtTime(900 * jitter, now);
-      bp.frequency.exponentialRampToValueAtTime(2150 * jitter, now + 0.095);
-      bp.frequency.exponentialRampToValueAtTime(640 * jitter, now + 0.28);
-    }
-
-    const g1 = ctx.createGain();
-    g1.gain.setValueAtTime(0.0001, now);
-    g1.gain.linearRampToValueAtTime(0.65, now + 0.032);
-    g1.gain.linearRampToValueAtTime(0.38, now + 0.11);
-    g1.gain.linearRampToValueAtTime(0.55, now + 0.17);
-    g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.30);
-
-    src1.connect(bp);
-    bp.connect(g1);
-    g1.connect(master);
-    src1.start(now, Math.random() * 0.12, 0.32);
-
-    // 2. Crisp paper edge rustle (short high-mid shimmer right at the lift)
-    const src2 = ctx.createBufferSource();
-    src2.buffer = buf;
-
-    const hp = ctx.createBiquadFilter();
-    hp.type = "bandpass";
-    hp.frequency.setValueAtTime(3200 * jitter, now + 0.02);
-    hp.frequency.exponentialRampToValueAtTime(1800 * jitter, now + 0.14);
-    hp.Q.setValueAtTime(2.0, now + 0.02);
-
-    const g2 = ctx.createGain();
-    g2.gain.setValueAtTime(0.0001, now + 0.015);
-    g2.gain.linearRampToValueAtTime(0.24, now + 0.045);
-    g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
-
-    src2.connect(hp);
-    hp.connect(g2);
-    g2.connect(master);
-    src2.start(now + 0.015, Math.random() * 0.15, 0.16);
-
-    // 3. Soft page settle onto the opposite sheet
-    const src3 = ctx.createBufferSource();
-    src3.buffer = buf;
-
-    const lp = ctx.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.setValueAtTime(480 * jitter, now + 0.21);
-    lp.frequency.exponentialRampToValueAtTime(210 * jitter, now + 0.34);
-    lp.Q.setValueAtTime(0.9, now + 0.21);
-
-    const g3 = ctx.createGain();
-    g3.gain.setValueAtTime(0.0001, now + 0.20);
-    g3.gain.linearRampToValueAtTime(0.26, now + 0.245);
-    g3.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
-
-    src3.connect(lp);
-    lp.connect(g3);
-    g3.connect(master);
-    src3.start(now + 0.20, Math.random() * 0.1, 0.17);
+    src.connect(tone);
+    tone.connect(air);
+    air.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
   } catch {
     /* ignore audio errors if blocked by browser autoplay policy */
   }
 }
-
