@@ -31,7 +31,7 @@ NB-EPUB-Reader is a zero-runtime-dependency, embeddable browser JavaScript EPUB 
 
 If you embed `<nb-epub-reader>` into an existing site that already has its own CSP, add **only** these minimum directives so the plugin functions without breaking the rest of your page:
 
-- `script-src`: allow `'self'` or your CDN origin hosting `nb-epub-reader-v1.0.1.js` (use Subresource Integrity `integrity="sha384-..."`).
+- `script-src`: allow `'self'` or your CDN origin hosting `nb-epub-reader-v1.0.2.js` (use Subresource Integrity `integrity="sha384-..."`).
 - `img-src`: include `blob: data:` (internal EPUB images use `blob:` URLs; watermarks use SVG `data:` URLs).
 - `media-src`: include `blob:` (internal EPUB audio uses `blob:` URLs).
 - `style-src`: **no `'unsafe-inline'` required** (Shadow DOM uses `adoptedStyleSheets` and CSSOM).

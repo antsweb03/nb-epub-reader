@@ -1,6 +1,6 @@
 # NB-EPUB-Reader — Test Report
 
-**Version:** 1.0.1  
+**Version:** 1.0.2  
 **Sample fixture:** `tests/fixtures/sample.epub` (Netbook EPUB 3, dual language + audio)
 
 ## Unit tests
