@@ -1,7 +1,6 @@
 /* Hardened NB-EPUB-Reader core engine */
 import { decryptProtectedBook } from "./protected-book.js";
 import { playPageTurnSound } from "./page-sound.js";
-import { mountPageCurl } from "./page-curl.js";
 import {
   UErr,
   resolveLimits,
@@ -614,70 +613,67 @@ export function createReader(ctx) {
     } catch {}
     return dst;
   }
-  let sheetCurl = null, curlRun = 0;
-  function closeSheet() {
-    if (sheetCurl) { sheetCurl.destroy(); sheetCurl = null; }
-  }
-  function bookBox() {
-    const s = $("stage").getBoundingClientRect(), b = $("book").getBoundingClientRect();
-    return { x: b.left - s.left, y: b.top - s.top, w: b.width, h: b.height };
-  }
-  function fullFace(snap) {
-    const box = document.createElement("div"); box.className = "page-curl-face";
-    box.appendChild(cloneKeep(snap.node));
-    return box;
-  }
-  function halfFace(snap, side) {
-    const box = document.createElement("div"); box.className = "page-curl-face";
-    box.appendChild(halfOf(snap, side));
-    return box;
-  }
-  function clearCurlLayers() {
-    $("stage").querySelectorAll(".page-curl,.curl-cover,.curl-under,.under-page").forEach(n => n.remove());
-  }
-  function playSheet(curl, target, dur, done) {
-    const run = ++curlRun;
-    sheetCurl = curl;
-    turning = true; flipDone = done;
-    flipTimer = setTimeout(() => { if (run === curlRun) finishFlip(); }, dur + 140);
-    curl.animateTo(target, dur).then(() => { if (run === curlRun && turning) finishFlip(); });
-  }
   function turn(forward) {
     const stage = $("stage"), live = $("book");
-    stage.querySelectorAll(".leaf,.under-shadow,.under-page,.dleaf,.sp,.page-curl").forEach(n => n.remove());
-    stagePeek(0); closeSheet();
-    const snap = snapBook();
-    const box = bookBox();
+    stage.querySelectorAll(".leaf,.under-shadow,.under-page,.dleaf,.sp").forEach(n => n.remove());
+    stagePeek(0);
+    const leaf = cloneKeep(live);
+    leaf.removeAttribute("id"); noFrames(leaf);
+    leaf.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
+    leaf.classList.add("leaf"); if (!forward) leaf.classList.add("back");
+    leaf.setAttribute("aria-hidden", "true");
+    leaf.style.transformOrigin = "left center";
+    const shade = document.createElement("div"); shade.className = "under-shadow";
     const oldScroll = $("txt").scrollTop;
-    const face = fullFace(snap);
-    const sc = face.querySelector(".txt"); if (sc) sc.scrollTop = oldScroll;
-    live.style.visibility = "";
-    const curl = mountPageCurl({
-      parent: stage, x: box.x, y: box.y, w: box.w, h: box.h,
-      hinge: "left", front: face, back: null, grip: forward ? 0.8 : 0.22
-    });
-    const dur = 1200;
-    playSheet(curl, 1, dur, () => { closeSheet(); live.style.visibility = ""; });
+    stage.append(shade, leaf);
+    const lt = leaf.querySelector(".txt"); if (lt) lt.scrollTop = oldScroll;
+    const dur = 900, ease = "cubic-bezier(.32,.08,.24,1)";
+    function doneSingle() {
+      leaf.remove(); shade.remove();
+      live.style.visibility = "";
+    }
+    turning = true; flipDone = doneSingle;
+    flipTimer = setTimeout(() => finishFlip(), dur + 80);
+    const a = leaf.animate(
+      [{ transform: "rotateY(0deg)" }, { transform: "rotateY(-105deg)" }],
+      { duration: dur, easing: ease, fill: "forwards" }
+    );
+    shade.animate([{ opacity: .24 }, { opacity: 0 }], { duration: dur, easing: "ease-out", fill: "forwards" });
+    a.onfinish = () => finishFlip();
+    a.oncancel = () => finishFlip();
   }
   function turnBack(snapOld) {
     const stage = $("stage"), live = $("book");
-    stage.querySelectorAll(".leaf,.under-shadow,.under-page,.dleaf,.sp,.page-curl").forEach(n => n.remove());
-    stagePeek(0); closeSheet();
+    stage.querySelectorAll(".leaf,.under-shadow,.under-page,.dleaf,.sp").forEach(n => n.remove());
+    stagePeek(0);
     const under = document.createElement("div");
     under.className = "under-page";
     under.setAttribute("aria-hidden", "true");
     under.appendChild(cloneKeep(snapOld.node));
     const ut = under.querySelector(".txt"); if (ut) ut.scrollTop = snapOld.top;
-    stage.appendChild(under);
+    const leaf = cloneKeep(live);
+    leaf.removeAttribute("id"); noFrames(leaf);
+    leaf.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
+    leaf.classList.add("leaf", "back");
+    leaf.setAttribute("aria-hidden", "true");
+    leaf.style.transformOrigin = "left center";
+    const shade = document.createElement("div"); shade.className = "under-shadow";
     live.style.visibility = "hidden";
-    const box = bookBox();
-    const curl = mountPageCurl({
-      parent: stage, x: box.x, y: box.y, w: box.w, h: box.h,
-      hinge: "left", front: fullFace(snapBook()), back: null, grip: 0.78
-    });
-    curl.set(1);
-    const dur = 1100;
-    playSheet(curl, 0, dur, () => { closeSheet(); under.remove(); live.style.visibility = ""; });
+    stage.append(under, shade, leaf);
+    const dur = 900, ease = "cubic-bezier(.22,.61,.36,1)";
+    function doneBack() {
+      leaf.remove(); shade.remove(); under.remove();
+      live.style.visibility = "";
+    }
+    turning = true; flipDone = doneBack;
+    flipTimer = setTimeout(() => finishFlip(), dur + 80);
+    const a = leaf.animate(
+      [{ transform: "rotateY(-105deg)" }, { transform: "rotateY(0deg)" }],
+      { duration: dur, easing: ease, fill: "forwards" }
+    );
+    shade.animate([{ opacity: .24 }, { opacity: 0 }], { duration: dur, easing: "ease-out", fill: "forwards" });
+    a.onfinish = () => finishFlip();
+    a.oncancel = () => finishFlip();
   }
 
   /* ---------- text styling: the book's per-page style + the reader's own overrides ---------- */
@@ -856,10 +852,8 @@ export function createReader(ctx) {
   const restyle = () => { if (book) styleTxt($("txt"), $("story"), book.pages[idx].style); };
 
   function flush() {
-    if (curlDrag && !curlDrag.committed) abortCurlDrag();
-    closeSheet();
     $("book").style.visibility = "";
-    $("stage").querySelectorAll(".leaf,.dleaf,.sp,.under-shadow,.under-page,.page-curl").forEach(n => n.remove());
+    $("stage").querySelectorAll(".leaf,.dleaf,.sp,.under-shadow,.under-page").forEach(n => n.remove());
     if (pending) { const f = pending; pending = null; f(); }
   }
 
@@ -867,7 +861,6 @@ export function createReader(ctx) {
      with or without illustrations (a page without an image shows its text on both sides). */
   function snapBook() {                                   // frozen copy of the spread as it looks right now
     const c = cloneKeep($("book"));
-    c.style.visibility = "";                              // the live book may be hidden while we copy it
     c.removeAttribute("id"); c.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
     c.setAttribute("aria-hidden", "true"); noFrames(c);
     if (c.classList.contains("is-info")) { const im = c.querySelector(".art > img"); if (im) im.style.display = "none"; }
@@ -880,28 +873,42 @@ export function createReader(ctx) {
   }
   function spreadTurn(forward, snapA) {
     const stage = $("stage"), live = $("book"), snapB = snapBook();
-    stage.querySelectorAll(".leaf,.under-shadow,.dleaf,.sp,.page-curl").forEach(n => n.remove());
-    stagePeek(0); closeSheet();
-    const cover = document.createElement("div"); cover.className = "sp curl-cover " + (forward ? "L" : "R");
+    stage.querySelectorAll(".leaf,.under-shadow,.dleaf,.sp").forEach(n => n.remove());
+    stagePeek(0);
+    const face = (snap, side, back) => {
+      const f = document.createElement("div"); f.className = "face" + (back ? " back" : "");
+      f.setAttribute("aria-hidden", "true"); f.appendChild(halfOf(snap, side));
+      const sh = document.createElement("div"); sh.className = "shade"; f.appendChild(sh);
+      return f;
+    };
+    const cover = document.createElement("div"); cover.className = "sp " + (forward ? "L" : "R");
     cover.setAttribute("aria-hidden", "true"); cover.appendChild(halfOf(snapA, forward ? "L" : "R"));
-    const under = document.createElement("div"); under.className = "sp curl-under " + (forward ? "R" : "L");
+    const under = document.createElement("div"); under.className = "sp " + (forward ? "R" : "L");
     under.setAttribute("aria-hidden", "true"); under.appendChild(halfOf(snapB, forward ? "R" : "L"));
+    const leaf = document.createElement("div"); leaf.className = "dleaf " + (forward ? "fwd" : "bwd");
+    const front = face(snapA, forward ? "R" : "L", false), back = face(snapB, forward ? "L" : "R", true);
+    leaf.append(front, back);
     live.style.visibility = "hidden";
-    stage.append(cover, under);
-    [[cover, snapA], [under, snapB]].forEach(([el, s]) => { const t = el.querySelector(".txt"); if (t) t.scrollTop = s.top; });
-    const box = bookBox();
-    const pageW = box.w / 2;
-    const curl = mountPageCurl({
-      parent: stage,
-      x: forward ? box.x + pageW : box.x,
-      y: box.y, w: pageW, h: box.h,
-      hinge: forward ? "left" : "right",
-      front: halfFace(snapA, forward ? "R" : "L"),
-      back: halfFace(snapB, forward ? "L" : "R"),
-      grip: 0.8
-    });
-    const dur = 1300;
-    playSheet(curl, 1, dur, () => { closeSheet(); live.style.visibility = ""; flush(); });
+    stage.append(cover, under, leaf);
+    [[cover, snapA], [under, snapB], [front, snapA], [back, snapB]].forEach(([el, s]) => { const t = el.querySelector(".txt"); if (t) t.scrollTop = s.top; });
+    const dur = 1100, ease = "cubic-bezier(.42,0,.58,1)", ang = forward ? -180 : 180;
+    function doneSpread() {
+      live.style.visibility = "";
+      flush();
+    }
+    turning = true; flipDone = doneSpread;
+    flipTimer = setTimeout(() => finishFlip(), dur + 80);
+    const swap = () => ({ duration: dur, easing: "linear", fill: "both" });
+    front.animate([{ visibility: "visible", offset: 0 }, { visibility: "visible", offset: .5 }, { visibility: "hidden", offset: .5001 }, { visibility: "hidden", offset: 1 }], swap());
+    back.animate([{ visibility: "hidden", offset: 0 }, { visibility: "hidden", offset: .5 }, { visibility: "visible", offset: .5001 }, { visibility: "visible", offset: 1 }], swap());
+    const a = leaf.animate(
+      [{ transform: "rotateY(0deg)" }, { transform: "rotateY(" + ang + "deg)" }],
+      { duration: dur, easing: ease, fill: "forwards" }
+    );
+    front.querySelector(".shade").animate([{ opacity: 0 }, { opacity: .34 }], { duration: dur, easing: ease, fill: "forwards" });
+    back.querySelector(".shade").animate([{ opacity: .34 }, { opacity: 0 }], { duration: dur, easing: ease, fill: "forwards" });
+    a.onfinish = () => finishFlip();
+    a.oncancel = () => finishFlip();
   }
 
   function savePos() {
@@ -912,22 +919,11 @@ export function createReader(ctx) {
     let ch = ""; for (let k = idx; k >= 0; k--) if (book.pages[k].chapter) { ch = String(book.pages[k].chapter); break; }
     $("ind").textContent = indText(ch); $("ind").title = ch;
   }
-  let turning = false, flipTimer = 0, flipDone = null, curlDrag = null;
+  let turning = false, flipTimer = 0, flipDone = null;
   function finishFlip() {
-    if (curlDrag && curlDrag.committed && !curlDrag.done) {
-      const d = curlDrag;
-      d.done = true; curlDrag = null; turning = false;
-      if (flipTimer) { clearTimeout(flipTimer); flipTimer = 0; }
-      if (d.curl) d.curl.destroy();
-      clearCurlLayers();
-      $("book").style.visibility = "";
-      go(d.target, true);
-      return;
-    }
-    if (curlDrag && !curlDrag.committed) abortCurlDrag();
     if (!turning && !flipDone) return;
     if (flipTimer) { clearTimeout(flipTimer); flipTimer = 0; }
-    const fn = flipDone; flipDone = null; turning = false; stagePeek(0); closeSheet();
+    const fn = flipDone; flipDone = null; turning = false; stagePeek(0);
     try {
       $("stage").querySelectorAll(".leaf,.dleaf").forEach(n => {
         try { n.getAnimations().forEach(a => { a.finished?.catch?.(() => {}); a.cancel(); }); } catch {}
@@ -943,8 +939,6 @@ export function createReader(ctx) {
   }
   function go(i, quiet) {
     if (!book) return;
-    if (!quiet && curlDrag && !curlDrag.committed) abortCurlDrag();
-    // Cut short mid-flip instead of locking — stops the "stuck" feel
     if (!quiet && turning) { finishFlip(); flush(); }
     i = Math.trunc(Number(i)); if (!Number.isFinite(i)) return;
     const target = Math.max(0, Math.min(book.pages.length - 1, i));
@@ -1825,117 +1819,6 @@ export function createReader(ctx) {
   const touchUI = matchMedia("(max-width:1100px), (pointer:coarse)");
   const isNavSkip = el => !!(el && el.closest && el.closest("a, button, input, select, textarea, iframe, .eb-vid, .eb-toc, .eb-langpop, .eb-wmbar, .custom-toolbar, mark.eb-wm"));
 
-  function paintCurrent() {
-    const p = book.pages[idx];
-    applyImg(p, pageNo().n);
-    applyTxt(p);
-    if (p.info) syncStep();
-  }
-  function snapOf(i) {
-    const saved = idx, live = $("book"), vis = live.style.visibility;
-    live.style.visibility = "hidden";
-    idx = i; paintCurrent();
-    const snap = snapBook();
-    idx = saved; paintCurrent();
-    live.style.visibility = vis;
-    return snap;
-  }
-  function abortCurlDrag() {
-    const d = curlDrag;
-    if (!d) return;
-    d.done = true; curlDrag = null;
-    if (d.curl) d.curl.destroy();
-    clearCurlLayers();
-    $("book").style.visibility = "";
-    if (d.swapped) paintCurrent();
-  }
-  function beginCurlDrag(forward, clientY) {
-    if (!book || turning || curlDrag || reduceMotion.matches || R.classList.contains("eb-pick")) return false;
-    const target = idx + (forward ? 1 : -1);
-    if (target < 0 || target >= book.pages.length) return false;
-    const box = bookBox(), wide = isWide(), stage = $("stage");
-    const grip = Math.max(0, Math.min(1, (clientY - stage.getBoundingClientRect().top - box.y) / Math.max(1, box.h)));
-    let curl;
-    if (wide) {
-      const snapA = snapOf(idx), snapB = snapOf(target);
-      const cover = document.createElement("div");
-      cover.className = "sp curl-cover " + (forward ? "L" : "R");
-      cover.setAttribute("aria-hidden", "true");
-      cover.appendChild(halfOf(snapA, forward ? "L" : "R"));
-      const under = document.createElement("div");
-      under.className = "sp curl-under " + (forward ? "R" : "L");
-      under.setAttribute("aria-hidden", "true");
-      under.appendChild(halfOf(snapB, forward ? "R" : "L"));
-      $("book").style.visibility = "hidden";
-      stage.append(cover, under);
-      const pageW = box.w / 2;
-      curl = mountPageCurl({
-        parent: stage,
-        x: forward ? box.x + pageW : box.x, y: box.y, w: pageW, h: box.h,
-        hinge: forward ? "left" : "right",
-        front: halfFace(snapA, forward ? "R" : "L"),
-        back: halfFace(snapB, forward ? "L" : "R"),
-        grip
-      });
-    } else if (forward) {
-      curl = mountPageCurl({
-        parent: stage, x: box.x, y: box.y, w: box.w, h: box.h,
-        hinge: "left", front: fullFace(snapBook()), back: null, grip
-      });
-    } else {
-      curl = mountPageCurl({
-        parent: stage, x: box.x, y: box.y, w: box.w, h: box.h,
-        hinge: "left", front: fullFace(snapOf(target)), back: null, grip
-      });
-      curl.set(1, grip);
-    }
-    curlDrag = { forward, target, curl, progress: 0, grip, swapped: false, committed: false, done: false, wide, box, lastT: performance.now(), vx: 0 };
-    return true;
-  }
-  function updateCurlDrag(clientX, clientY, originX) {
-    if (!curlDrag || curlDrag.committed) return;
-    const width = Math.max(1, curlDrag.box.w * (curlDrag.wide ? 0.5 : 1));
-    const dir = curlDrag.forward ? -1 : 1;
-    const travel = ((clientX - originX) * dir) / width;
-    const p = travel <= 0 ? 0 : Math.max(0, Math.min(1, 1 - Math.exp(-travel * 1.35)));
-    const now = performance.now();
-    curlDrag.vx = (p - curlDrag.progress) / Math.max(16, now - curlDrag.lastT) * 1000;
-    curlDrag.lastT = now;
-    curlDrag.progress = p;
-    const stageTop = $("stage").getBoundingClientRect().top;
-    curlDrag.grip = Math.max(0, Math.min(1, (clientY - stageTop - curlDrag.box.y) / Math.max(1, curlDrag.box.h)));
-    const shown = (!curlDrag.forward && !curlDrag.wide) ? 1 - p : p;
-    curlDrag.curl.set(shown, curlDrag.grip);
-    if (!curlDrag.wide && curlDrag.forward && !curlDrag.swapped && p > 0.14) {
-      curlDrag.swapped = true;
-      const saved = idx;
-      idx = curlDrag.target; paintCurrent(); idx = saved;
-    }
-  }
-  function endCurlDrag() {
-    const d = curlDrag;
-    if (!d || d.committed) return;
-    const commit = d.progress > 0.36 || (d.vx > 1.05 && d.progress > 0.1);
-    d.committed = true;
-    const shownTarget = (!d.forward && !d.wide) ? (commit ? 0 : 1) : (commit ? 1 : 0);
-    if (!commit) d.committed = false;
-    turning = true;
-    const ms = commit ? 640 : 420;
-    if (flipTimer) clearTimeout(flipTimer);
-    flipTimer = setTimeout(() => finishFlip(), ms + 200);
-    d.curl.animateTo(shownTarget, ms).then(() => {
-      if (d.done) return;
-      d.done = true;
-      if (curlDrag === d) curlDrag = null;
-      turning = false;
-      if (flipTimer) { clearTimeout(flipTimer); flipTimer = 0; }
-      if (commit) go(d.target, true);
-      else if (d.swapped) paintCurrent();
-      if (d.curl) d.curl.destroy();
-      clearCurlLayers();
-      $("book").style.visibility = "";
-    });
-  }
   function cornerTurn(clientX, clientY) {
     const r = stage.getBoundingClientRect();
     const x = clientX - r.left, y = clientY - r.top;
@@ -1956,15 +1839,12 @@ export function createReader(ctx) {
     // click never reaches the paragraph and the reading line cannot be marked.
   });
   stage.addEventListener("pointermove", e => {
-    if (swipePid === null || e.pointerId !== swipePid) return;
-    if (turning && !curlDrag) return;
+    if (swipePid === null || e.pointerId !== swipePid || turning) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
     if (!swipeLock && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) {
       swipeLock = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
       if (!R.classList.contains("eb-pick")) { try { stage.setPointerCapture(e.pointerId); } catch {} }
     }
-    if (swipeLock === "x" && !curlDrag && !turning && Math.abs(dx) > 22 && !R.classList.contains("eb-pick")) beginCurlDrag(dx < 0, e.clientY);
-    if (curlDrag && swipeLock === "x") { stagePeek(0); updateCurlDrag(e.clientX, e.clientY, sx); return; }
     if (swipeLock === "x" && Math.abs(dx) > 20) stagePeek(dx < 0 ? 1 : -1);
     else if (swipeLock !== "x") stagePeek(0);
   });
@@ -1973,7 +1853,6 @@ export function createReader(ctx) {
     const dx = e.clientX - sx, dy = e.clientY - sy, quick = Date.now() - st < 500, lock = swipeLock;
     swipePid = null; swipeLock = ""; stagePeek(0);
     try { stage.releasePointerCapture(e.pointerId); } catch {}
-    if (curlDrag && !curlDrag.committed) { endCurlDrag(); return; }
     if (!book || R.classList.contains("eb-pick") || Date.now() - wmClosedAt < 500) return;
     if (isNavSkip(tgt(e))) return;
     if (lock === "x" && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) { go(idx + (dx < 0 ? 1 : -1)); return; }
@@ -1990,7 +1869,6 @@ export function createReader(ctx) {
   stage.addEventListener("pointercancel", e => {
     if (swipePid !== null && e.pointerId === swipePid) {
       swipePid = null; swipeLock = ""; stagePeek(0);
-      if (curlDrag && !curlDrag.committed) endCurlDrag();
     }
   });
 
@@ -2000,12 +1878,9 @@ export function createReader(ctx) {
     tsx = e.touches[0].clientX; tsy = e.touches[0].clientY; tst = Date.now(); tLock = "";
   }, { passive: true });
   stage.addEventListener("touchmove", e => {
-    if (!tst || e.touches.length !== 1) return;
-    if (turning && !curlDrag) return;
+    if (!tst || e.touches.length !== 1 || turning) return;
     const dx = e.touches[0].clientX - tsx, dy = e.touches[0].clientY - tsy;
     if (!tLock && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) tLock = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
-    if (tLock === "x" && !curlDrag && !turning && Math.abs(dx) > 22 && !R.classList.contains("eb-pick")) beginCurlDrag(dx < 0, e.touches[0].clientY);
-    if (curlDrag && tLock === "x") { stagePeek(0); updateCurlDrag(e.touches[0].clientX, e.touches[0].clientY, tsx); return; }
     if (tLock === "x" && Math.abs(dx) > 20) stagePeek(dx < 0 ? 1 : -1);
     else if (tLock !== "x") stagePeek(0);
   }, { passive: true });
@@ -2014,7 +1889,6 @@ export function createReader(ctx) {
     const t = e.changedTouches[0];
     const dx = t.clientX - tsx, dy = t.clientY - tsy, quick = Date.now() - tst < 500, lock = tLock;
     tst = 0; tLock = ""; stagePeek(0);
-    if (curlDrag && !curlDrag.committed) { endCurlDrag(); return; }
     if (isNavSkip(tgt(e)) || R.classList.contains("eb-pick") || Date.now() - wmClosedAt < 500) return;
     if ((lock === "x" || Math.abs(dx) > 48) && Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.3) {
       go(idx + (dx < 0 ? 1 : -1));
@@ -2028,7 +1902,6 @@ export function createReader(ctx) {
   }, { passive: true });
   stage.addEventListener("touchcancel", () => {
     tst = 0; tLock = ""; stagePeek(0);
-    if (curlDrag && !curlDrag.committed) endCurlDrag();
   }, { passive: true });
 
   function setTools(on) { R.classList.toggle("tools-open", on); $("toolsBtn").setAttribute("aria-expanded", String(on)); }
