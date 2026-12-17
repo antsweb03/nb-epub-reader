@@ -49,7 +49,14 @@
         bookPrefixes: ["/demo/books/", "/books/"],
         allowFilePicker: true,
         allowYoutube: true,
-        ttsEndpoint: isFile ? "" : "/api/tts"
+        ttsEndpoint: isFile ? "" : "/api/tts",
+        remoteImageHosts: [
+          "r2.dev",
+          "r2.cloudflarestorage.com",
+          "amazonaws.com",
+          "googleusercontent.com",
+          "drive.google.com"
+        ]
       });
 
       // Auto-load sample only on http(s) (Vite / static server)
