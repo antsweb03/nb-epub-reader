@@ -29,16 +29,16 @@
 }
 
 :host([data-theme="dark"]) {
-  --glass-bg: rgba(18, 10, 12, 0.52);
-  --glass-bg-strong: rgba(28, 12, 16, 0.7);
+  --glass-bg: rgba(0, 0, 0, 0.92);
+  --glass-bg-strong: #000000;
   --glass-border: rgba(255, 90, 110, 0.28);
   --glass-edge: rgba(255, 160, 170, 0.35);
   --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(180, 20, 40, 0.25);
   --glass-ink: #f5f5f5;
   --glass-ink-soft: rgba(245, 245, 245, 0.72);
-  --water-1: #050505;
-  --water-2: #14080a;
-  --water-3: #1c0a0e;
+  --water-1: #000000;
+  --water-2: #000000;
+  --water-3: #000000;
   --water-4: #000000;
   --water-glow-1: rgba(225, 29, 72, 0.32);
   --water-glow-2: rgba(255, 60, 90, 0.22);
@@ -73,8 +73,8 @@
   overflow: hidden;
   /* reading: no backdrop-filter at all — solid frosted fills only */
   --glass-blur: none;
-  --glass-bg: rgba(14, 8, 10, 0.94);
-  --glass-bg-strong: rgba(20, 10, 12, 0.97);
+  --glass-bg: #000000;
+  --glass-bg-strong: #000000;
 }
 
 :host(.reading:not([data-theme="dark"])) {
@@ -386,8 +386,8 @@
 }
 
 
-.art { background: rgba(0, 0, 0, 0.18); }
-:host([data-theme="dark"]) .art { background: rgba(0, 0, 0, 0.45); }
+.art { background: #ffffff; }
+:host([data-theme="dark"]) .art { background: #000000; }
 .art img { border-radius: 16px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35); }
 
 .txt {
@@ -502,10 +502,10 @@
 
 @media (prefers-reduced-transparency: reduce) {
   :host { --glass-bg: rgba(255, 255, 255, 0.92); --glass-bg-strong: rgba(255, 255, 255, 0.97); }
-  :host([data-theme="dark"]) { --glass-bg: rgba(12, 8, 10, 0.96); --glass-bg-strong: rgba(12, 8, 10, 0.98); }
+  :host([data-theme="dark"]) { --glass-bg: #000000; --glass-bg-strong: #000000; }
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :host { --glass-bg: rgba(255, 255, 255, 0.88); --glass-bg-strong: rgba(255, 255, 255, 0.95); }
-  :host([data-theme="dark"]) { --glass-bg: rgba(12, 8, 10, 0.92); --glass-bg-strong: rgba(12, 8, 10, 0.96); }
+  :host([data-theme="dark"]) { --glass-bg: #000000; --glass-bg-strong: #000000; }
 }

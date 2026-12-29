@@ -693,7 +693,7 @@ export function createReader(ctx) {
     return 0.2126 * f(n >> 16) + 0.7152 * f((n >> 8) & 255) + 0.0722 * f(n & 255); };
   const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   const dark = () => themeRoot.dataset.theme === "dark";
-  const themeBg = () => dark() ? "#0d0d0d" : "#ffffff";      // = --panel
+  const themeBg = () => dark() ? "#000000" : "#ffffff";      // = --panel
   const themeInk = () => dark() ? "#f5f5f5" : "#1c2350";     // = --ink
   const tagColors = (el, css) => {                            // remember the author's colours so they can be re-checked when theme / tone / size changes
     const c = /(?:^|;)color:(#[0-9a-f]{6})/.exec(css), b = /(?:^|;)background-color:(#[0-9a-f]{6})/.exec(css);
@@ -1991,7 +1991,7 @@ export function createReader(ctx) {
       $(id).querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === (ov[key] || "auto"))));
     $("italicBtn").setAttribute("aria-pressed", String(ov.italic));
     $("textColorPicker").value = ov.color || (dark() ? "#ece7e4" : "#1b1b1f");
-    $("bgColorPicker").value = ov.bg || (dark() ? "#140a0c" : "#ffffff");
+    $("bgColorPicker").value = ov.bg || (dark() ? "#000000" : "#ffffff");
     themeRoot.dataset.tone = Object.keys(TONES).find(k => ov.bg && ov.bg.toLowerCase() === TONES[k].bg) || "";
     $("toneSeg").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(!!ov.bg && ov.bg.toLowerCase() === TONES[x.dataset.tone].bg)));
   }
